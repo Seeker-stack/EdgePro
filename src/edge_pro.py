@@ -33,7 +33,7 @@ import ta
 import paths
 import theme
 from tradingview_client import TradingViewClient
-from universe import split_universe
+from universe import load_quote_types, split_universe
 from rs_rankings_module import RsRankingsTab
 from volume_module import VolumeAnalyser, ath_of, batch_vcs
 
@@ -216,6 +216,7 @@ class EdgePro:
         self.stocks = {}
         self.benchmarks = {}
         self.outdated = []     # hidden: prices lag their market
+        self.funds = []        # hidden: ETFs and mutual funds
         self.thin = []         # hidden: too little traded value
         self._p = {}           # PhotoImage refs
 
@@ -886,6 +887,7 @@ class EdgePro:
                f"Benchmarks : {len(self.benchmarks)}\n"
                f"Data dir   : {paths.DATA_DIR}\n"
                f"Outdated   : {', '.join(self.outdated) or 'none'}\n"
+               f"Funds      : {', '.join(self.funds) or 'none'}\n"
                f"Thin volume: {', '.join(self.thin) or 'none'}\n\n"
                "Benchmarks:\n")
         for k in sorted(self.benchmarks):
@@ -966,21 +968,22 @@ class EdgePro:
         threading.Thread(target=self._load, daemon=True).start()
 
     def _load(self):
-        s, outdated, thin = split_universe(load_stocks())
+        s, outdated, funds, thin = split_universe(load_stocks(), load_quote_types())
         b = load_benchmarks()
         m = load_summary()
-        self.root.after(0, lambda: self._post(s, b, m, outdated, thin))
+        self.root.after(0, lambda: self._post(s, b, m, outdated, funds, thin))
 
-    def _post(self, stocks, benchmarks, summary, outdated, thin):
+    def _post(self, stocks, benchmarks, summary, outdated, funds, thin):
         self.stocks     = stocks
         self.outdated   = outdated
+        self.funds      = funds
         self.thin       = thin
         self.benchmarks = benchmarks
         n  = len(stocks)
         ok = n > 0
         self._hdr.set_status(
             f"✓  {n} stocks  ·  {len(benchmarks)} benchmarks"
-            f"  ·  hidden: {len(outdated)} outdated, {len(thin)} thinly traded",
+            f"  ·  hidden: {len(outdated)} outdated, {len(funds)} funds, {len(thin)} thinly traded",
             color="#F87171" if not ok else "#F59E0B" if outdated else "#34D399")
         self._hdr.set_lastrun(
             f"Last download: {summary.get('last_run','never')}")

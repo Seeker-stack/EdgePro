@@ -17,7 +17,7 @@ Folder layout after setup_folders.py:
 Schedule via Windows Task Scheduler after market close.
 """
 
-import os, time, logging, traceback
+import json, os, time, logging, traceback
 from datetime import datetime, date
 
 import pandas as pd
@@ -27,6 +27,7 @@ import ta
 import paths
 from fetch_tv_tickers import fetch_all_tv_tickers
 from tradingview_client import TradingViewClient
+from universe import load_quote_types
 from volume_module import ath_of
 
 # ── Configuration ─────────────────────────────────────────────────────────────
@@ -206,6 +207,23 @@ def remove_stale_csvs(filtered: set[str], universe: set[str],
     return removed
 
 
+def update_quote_types(tickers: list[str]) -> None:
+    """Cache Yahoo's security type for new tickers so the app can hide funds."""
+    types = load_quote_types()
+    for sym in tickers:
+        if sym in types:
+            continue
+        try:
+            kind = yf.Ticker(sym).info.get("quoteType")
+            if kind:
+                types[sym] = kind
+        except Exception as e:
+            log.warning(f"{sym}: security type lookup failed — {e}")
+        time.sleep(0.2)
+    with open(paths.QUOTE_TYPES, "w", encoding="utf-8") as f:
+        json.dump(types, f, indent=2, sort_keys=True)
+
+
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 def main():
@@ -284,6 +302,8 @@ def main():
         log.info(f"         → SAVED [{reason}]  rows={len(df)}")
         passed.append(sym)
         time.sleep(DELAY_SECONDS)
+
+    update_quote_types(passed)
 
     # ── Step 2: Download benchmarks ────────────────────────────────────────
     log.info(f"\n[2/3] Downloading {len(BENCHMARKS)} benchmarks...")

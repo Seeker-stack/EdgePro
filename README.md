@@ -101,7 +101,7 @@ C:\StockData\
 │   ├── volume_module.py         ← volume analysis engine
 │   ├── rs_rankings_module.py    ← relative strength ranking engine
 │   ├── theme.py                 ← UI theme and style definitions
-│   ├── universe.py              ← hides outdated and thinly traded stocks
+│   ├── universe.py              ← hides funds, outdated and thinly traded stocks
 │   └── paths.py                 ← central path configuration
 │
 ├── data\
@@ -265,7 +265,7 @@ Requires `pytz` for timezone-aware market open/close detection.
 ---
 
 ### `src/universe.py` — Stock Eligibility
-Hides stocks from every ranking and screen when their prices are more than 7 days behind their market, or their median daily traded value over 20 sessions is too low (NSE ₹1 crore, ASX A$500k, US $1M). CSVs stay on disk. Hidden stocks are counted in the header and named under Risk Sizer → Data health. Limits are at the top of the file.
+Hides ETFs and mutual funds (by Yahoo security type, cached in `cache/quote_types.json`) from every ranking and screen. Also hides stocks when their prices are more than 7 days behind their market, or their median daily traded value over 20 sessions is too low (NSE ₹1 crore, ASX A$500k, US $1M). CSVs stay on disk. Hidden stocks are counted in the header and named under Risk Sizer → Data health. Limits are at the top of the file.
 
 ---
 
