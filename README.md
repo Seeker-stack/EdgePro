@@ -72,7 +72,7 @@ It has two parts:
 6. **Schedule the download** (optional). Run this once in PowerShell:
 
    ```powershell
-   $action   = New-ScheduledTaskAction -Execute 'C:\StockData\launchers\run_nightly.bat' -WorkingDirectory 'C:\StockData'
+   $action   = New-ScheduledTaskAction -Execute 'C:\StockData\.venv\Scripts\pythonw.exe' -Argument 'src\nightly_download.py' -WorkingDirectory 'C:\StockData'
    $trigger  = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Tuesday,Wednesday,Thursday,Friday,Saturday -At '08:30'
    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RunOnlyIfNetworkAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)
    Register-ScheduledTask -TaskName 'Edge Pro Download' -Action $action -Trigger $trigger -Settings $settings
@@ -86,7 +86,7 @@ It has two parts:
 
 ## Daily Use
 
-1. The scheduled task runs at 08:30 and usually finishes by about 09:00. You need to be signed in to Windows. If the PC was off, the task runs at the next opportunity.
+1. The scheduled task runs at 08:30 and usually finishes by about 09:00. It has no window; progress is in the newest file in `logs\`. You need to be signed in to Windows. If the PC was off, the task runs at the next opportunity.
 2. Open `EdgePro.bat`. If the app is already open, click **Refresh** on the Dashboard.
 3. Check the header. It shows the last download date, and how many stocks are hidden and why. It turns amber when any stock has outdated prices.
 
@@ -193,7 +193,6 @@ C:\StockData\
 |-- src\                      All Python code (see Project Structure)
 |
 |-- launchers\
-|   |-- run_nightly.bat       Used by the scheduled task
 |   `-- ...                   Other copies of the launchers
 |
 |-- docs\                     Older setup notes; this README replaces them

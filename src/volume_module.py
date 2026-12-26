@@ -56,16 +56,8 @@ class VolumeAnalyser:
         d["MF_MA"]     = d["MoneyFlow"].rolling(self.avg).mean()
 
         # OBV
-        obv = [0]
-        for i in range(1, len(d)):
-            prev_obv = obv[-1]
-            if d["CLOSE"].iloc[i] > d["CLOSE"].iloc[i - 1]:
-                obv.append(prev_obv + d["VOLUME"].iloc[i])
-            elif d["CLOSE"].iloc[i] < d["CLOSE"].iloc[i - 1]:
-                obv.append(prev_obv - d["VOLUME"].iloc[i])
-            else:
-                obv.append(prev_obv)
-        d["OBV"] = obv
+        direction = np.sign(d["CLOSE"].diff()).fillna(0)
+        d["OBV"]  = (direction * d["VOLUME"]).cumsum()
 
         # Daily direction
         d["Up"]   = d["CLOSE"] > d["CLOSE"].shift(1)

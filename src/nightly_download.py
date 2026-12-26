@@ -17,7 +17,7 @@ Folder layout after setup_folders.py:
 Schedule via Windows Task Scheduler after market close.
 """
 
-import json, os, time, logging, traceback
+import json, os, sys, time, logging, traceback
 from datetime import datetime, date
 
 import pandas as pd
@@ -68,10 +68,8 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s  %(levelname)-8s  %(message)s",
     datefmt="%H:%M:%S",
-    handlers=[
-        logging.FileHandler(log_file, encoding="utf-8"),
-        logging.StreamHandler(),
-    ],
+    handlers=[logging.FileHandler(log_file, encoding="utf-8")]
+             + ([logging.StreamHandler()] if sys.stderr else []),   # none under pythonw
 )
 log = logging.getLogger(__name__)
 
@@ -210,9 +208,14 @@ def remove_stale_csvs(filtered: set[str], universe: set[str],
 def update_quote_types(tickers: list[str]) -> None:
     """Cache Yahoo's security type for new tickers so the app can hide funds."""
     types = load_quote_types()
-    for sym in tickers:
-        if sym in types:
-            continue
+
+    def save():
+        with open(paths.QUOTE_TYPES, "w", encoding="utf-8") as f:
+            json.dump(types, f, indent=2, sort_keys=True)
+
+    new = [t for t in tickers if t not in types]
+    log.info(f"Looking up security types for {len(new)} new tickers...")
+    for i, sym in enumerate(new, 1):
         try:
             kind = yf.Ticker(sym).info.get("quoteType")
             if kind:
@@ -220,8 +223,10 @@ def update_quote_types(tickers: list[str]) -> None:
         except Exception as e:
             log.warning(f"{sym}: security type lookup failed — {e}")
         time.sleep(0.2)
-    with open(paths.QUOTE_TYPES, "w", encoding="utf-8") as f:
-        json.dump(types, f, indent=2, sort_keys=True)
+        if i % 25 == 0:
+            log.info(f"  {i}/{len(new)}")
+            save()
+    save()
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
@@ -313,8 +318,6 @@ def main():
         passed.append(sym)
         time.sleep(DELAY_SECONDS)
 
-    update_quote_types(passed)
-
     # ── Step 2: Download benchmarks ────────────────────────────────────────
     log.info(f"\n[2/3] Downloading {len(BENCHMARKS)} benchmarks...")
     bench_ok, bench_fail = [], []
@@ -390,6 +393,8 @@ def main():
         f.write(f"benchmarks_ok={len(bench_ok)}\n")
         f.write(f"duration_sec={elapsed}\n")
         f.write("passed_tickers=" + ",".join(passed) + "\n")
+
+    update_quote_types(passed)
 
     if bench_fail:
         log.warning(f"Benchmarks failed: {bench_fail}")
