@@ -1,4 +1,4 @@
-# Edge Pro — Positional Trading System
+# Edge Pro - Positional Trading System
 
 A Python desktop application for multi-market positional stock trading across NSE (India), ASX (Australia), and US markets. Combines nightly data acquisition, relative strength analysis, volume conviction scoring, and sector rotation tracking in a single Tkinter interface.
 
