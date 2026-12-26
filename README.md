@@ -101,6 +101,7 @@ C:\StockData\
 │   ├── volume_module.py         ← volume analysis engine
 │   ├── rs_rankings_module.py    ← relative strength ranking engine
 │   ├── theme.py                 ← UI theme and style definitions
+│   ├── universe.py              ← hides outdated and thinly traded stocks
 │   └── paths.py                 ← central path configuration
 │
 ├── data\
@@ -152,7 +153,7 @@ Batch downloader. Run every evening. Four sequential steps:
 
 ```
 Step 0: fetch_tv_tickers.py  →  ASX + US ATH/52W movers from TradingView Scanner
-Step 1: yfinance download     →  1 year daily OHLCV per ticker + indicator calc
+Step 1: yfinance download     →  full daily OHLCV history per ticker + indicator calc
 Step 2: benchmark download    →  15 global indices
 Step 3: tradingview_client    →  RSI, MACD, ATR, Bollinger, MAs for top symbols
 ```
@@ -162,7 +163,7 @@ Step 3: tradingview_client    →  RSI, MACD, ATR, Bollinger, MAs for top symbol
 - `HIGH_52W_PCT = 0.05` → include if close ≥ 52W high × 0.95
 - `SKIP_IF_FRESH = 20` → skip re-download if CSV < 20 hours old
 
-Saves CSVs to `data/nse/`, `data/asx/`, `data/us/`. Removes stale CSVs that no longer pass the filter. Writes `cache/last_run_summary.txt`.
+Saves CSVs to `data/nse/`, `data/asx/`, `data/us/`. Keeps the last 400 bars per stock; the `ATH` column comes from full history. Removes CSVs for stocks that fail the filter or leave the universe, but keeps the last CSV when a download or market scan fails. Writes `cache/last_run_summary.txt`.
 
 ---
 
@@ -263,6 +264,11 @@ Requires `pytz` for timezone-aware market open/close detection.
 
 ---
 
+### `src/universe.py` — Stock Eligibility
+Hides stocks from every ranking and screen when their prices are more than 7 days behind their market, or their median daily traded value over 20 sessions is too low (NSE ₹1 crore, ASX A$500k, US $1M). CSVs stay on disk. Hidden stocks are counted in the header and named under Risk Sizer → Data health. Limits are at the top of the file.
+
+---
+
 ### `src/paths.py` — Central Path Configuration
 Single source of truth for all file and directory paths. Every other module imports this.
 
@@ -342,7 +348,8 @@ All tunable parameters are at the top of their respective scripts.
 | `ATH_PCT` | `0.10` | Include stock if close ≥ ATH × (1 − ATH_PCT) |
 | `HIGH_52W_PCT` | `0.05` | Include stock if close ≥ 52W high × (1 − HIGH_52W_PCT) |
 | `SKIP_IF_FRESH` | `20` | Skip download if CSV modified within N hours |
-| `DOWNLOAD_PERIOD` | `"1y"` | yfinance period string |
+| `DOWNLOAD_PERIOD` | `"max"` | yfinance period string (full history, for a true ATH) |
+| `KEEP_ROWS` | `400` | Bars saved per stock (12M RS + momentum need 274) |
 | `DELAY_SECONDS` | `1.4` | Pause between ticker downloads (rate limiting) |
 | `BENCHMARKS` | dict | 15 global indices — add/remove as needed |
 
@@ -437,7 +444,7 @@ nightly_download.py
     │       └── returns ASX + US symbols near ATH/52W high
     │
     ├── yfinance.download() ──► Yahoo Finance API
-    │       └── 1y daily OHLCV per ticker
+    │       └── full daily OHLCV history per ticker
     │       └── filter: ATH_PCT / HIGH_52W_PCT
     │       └── add: RSI, ADX, EMA21/55/150/200, ATH, High52W
     │       └── save: data/{market}/{ticker}.csv

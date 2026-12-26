@@ -100,7 +100,7 @@ def _strip(t):
     return t
 
 def _row_bg(score):
-    if score is None:  return ""
+    if pd.isna(score): return ""
     if score >= 80:    return "s_strong"
     if score >= 60:    return "s_good"
     if score >= 40:    return "s_ok"
@@ -185,7 +185,7 @@ def calc_rs_df(stocks: dict) -> pd.DataFrame:
     def composite(row, pfx="RS"):
         pairs = [(row.get(f"{pfx}_{l}"), w)
                  for l, w in WEIGHTS.items()
-                 if row.get(f"{pfx}_{l}") is not None]
+                 if pd.notna(row.get(f"{pfx}_{l}"))]
         if not pairs: return None
         tw = sum(w for _, w in pairs)
         return round(sum(v * w for v, w in pairs) / tw, 1)
@@ -378,16 +378,16 @@ class RsRankingsTab:
             comp = row.get("Composite")
             mom  = row.get("Momentum")
 
-            if comp is None:   sig = "—"
+            if pd.isna(comp):  sig = "—"
             elif comp >= 80:   sig = "🔥 Leader"
             elif comp >= 60:   sig = "✅ Strong"
             elif comp >= 40:   sig = "⚠ Average"
             else:              sig = "❌ Weak"
 
-            mom_s = ("—" if mom is None else
+            mom_s = ("—" if pd.isna(mom) else
                      f"+{mom:.1f}" if mom >= 0 else f"{mom:.1f}")
 
-            fmt = lambda v: f"{v:.0f}" if v is not None else "—"
+            fmt = lambda v: f"{v:.0f}" if pd.notna(v) else "—"
 
             self._tree.insert("", "end", tags=(_row_bg(comp),), values=(
                 rank, _strip(row["Ticker"]), row["Market"],

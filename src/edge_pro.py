@@ -33,8 +33,9 @@ import ta
 import paths
 import theme
 from tradingview_client import TradingViewClient
+from universe import split_universe
 from rs_rankings_module import RsRankingsTab
-from volume_module import VolumeAnalyser, batch_vcs
+from volume_module import VolumeAnalyser, ath_of, batch_vcs
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
 
@@ -119,7 +120,8 @@ def indicators(df):
     df["EMA55"]  = df["CLOSE"].ewm(span=55,  adjust=False).mean()
     df["EMA150"] = df["CLOSE"].ewm(span=150, adjust=False).mean()
     df["EMA200"] = df["CLOSE"].ewm(span=200, adjust=False).mean()
-    df["ATH"]    = df["CLOSE"].expanding().max()
+    if "ATH" not in df.columns:     # keep the full-history ATH from the CSV
+        df["ATH"] = df["CLOSE"].expanding().max()
     return df
 
 def rs_score(sdf, bdf):
@@ -158,7 +160,7 @@ def rs_line(sdf, bdf):
 def ath_label(df):
     c   = df["CLOSE"].dropna()
     cur = float(c.iloc[-1])
-    ath = float(c.max())
+    ath = ath_of(df)
     h52 = float(c.tail(252).max())
     p   = (1 - cur/ath)*100 if ath > 0 else 100
     p52 = (1 - cur/h52)*100 if h52 > 0 else 100
@@ -213,6 +215,8 @@ class EdgePro:
         self.root = root
         self.stocks = {}
         self.benchmarks = {}
+        self.outdated = []     # hidden: prices lag their market
+        self.thin = []         # hidden: too little traded value
         self._p = {}           # PhotoImage refs
 
         root.title("Edge Pro — Positional Trading System")
@@ -497,7 +501,7 @@ class EdgePro:
                     h52 = float(df["CLOSE"].tail(252).max())
                     ok  = cl>=h52*0.9 and rsi>55 and rs_ok and ema_ok
                 elif tmpl == "Near ATH + Momentum":
-                    ath = float(df["CLOSE"].max())
+                    ath = ath_of(df)
                     ok  = cl>=ath*0.90 and rsi>52 and adx>20 and rsi>=min_rsi
                 else:
                     ok = True
@@ -836,7 +840,7 @@ class EdgePro:
 
         tk.Label(R, text="Data health", font=("Segoe UI",10,"bold"),
                  bg=theme.P["body_bg"], fg="#2C2C2A").pack(anchor="w", padx=14, pady=(12,4))
-        self._ht = tk.Text(R, height=14, font=("Consolas",9), bg="#ffffff",
+        self._ht = tk.Text(R, height=24, wrap="word", font=("Consolas",9), bg="#ffffff",
                             relief="flat", state="disabled")
         self._ht.pack(fill="x", padx=14)
         tk.Button(R, text="Reload data", font=("Segoe UI",9),
@@ -880,7 +884,9 @@ class EdgePro:
         self._ht.delete("1.0","end")
         txt = (f"Stocks     : {len(self.stocks)}\n"
                f"Benchmarks : {len(self.benchmarks)}\n"
-               f"Data dir   : {paths.DATA_DIR}\n\n"
+               f"Data dir   : {paths.DATA_DIR}\n"
+               f"Outdated   : {', '.join(self.outdated) or 'none'}\n"
+               f"Thin volume: {', '.join(self.thin) or 'none'}\n\n"
                "Benchmarks:\n")
         for k in sorted(self.benchmarks):
             df   = self.benchmarks[k]
@@ -939,17 +945,17 @@ class EdgePro:
         self._nt.config(state="disabled")
 
     def _run_nightly(self):
-        script = os.path.join(paths.ROOT, "nightly_download.py")
+        script = os.path.join(paths.ROOT, "src", "nightly_download.py")
         if not os.path.exists(script):
             messagebox.showerror("Not found",
-                f"nightly_download.py not found in {paths.ROOT}"); return
+                f"Script not found:\n{script}"); return
         import subprocess
         messagebox.showinfo("Started",
             "Nightly download running in background.\n"
             f"Check {paths.LOG_DIR} for progress.")
         threading.Thread(
             target=lambda: subprocess.Popen(
-                ["python", script],
+                [_sys.executable, script],
                 creationflags=subprocess.CREATE_NEW_CONSOLE if os.name=="nt" else 0),
             daemon=True).start()
 
@@ -960,19 +966,22 @@ class EdgePro:
         threading.Thread(target=self._load, daemon=True).start()
 
     def _load(self):
-        s = load_stocks()
+        s, outdated, thin = split_universe(load_stocks())
         b = load_benchmarks()
         m = load_summary()
-        self.root.after(0, lambda: self._post(s, b, m))
+        self.root.after(0, lambda: self._post(s, b, m, outdated, thin))
 
-    def _post(self, stocks, benchmarks, summary):
+    def _post(self, stocks, benchmarks, summary, outdated, thin):
         self.stocks     = stocks
+        self.outdated   = outdated
+        self.thin       = thin
         self.benchmarks = benchmarks
         n  = len(stocks)
         ok = n > 0
         self._hdr.set_status(
-            f"✓  {n} stocks  ·  {len(benchmarks)} benchmarks",
-            color="#34D399" if ok else "#F87171")
+            f"✓  {n} stocks  ·  {len(benchmarks)} benchmarks"
+            f"  ·  hidden: {len(outdated)} outdated, {len(thin)} thinly traded",
+            color="#F87171" if not ok else "#F59E0B" if outdated else "#34D399")
         self._hdr.set_lastrun(
             f"Last download: {summary.get('last_run','never')}")
         self._pop_wl()

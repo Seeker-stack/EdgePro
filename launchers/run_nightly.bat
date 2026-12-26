@@ -7,5 +7,5 @@ REM ============================================================
 
 echo [%date% %time%] Starting Edge Pro nightly download...
 cd /d C:\StockData
-python nightly_download.py
+uv run src\nightly_download.py
 echo [%date% %time%] Done.

@@ -11,7 +11,7 @@ echo  %date% %time%
 echo ============================================
 echo.
 
-uv run nightly_download.py
+uv run src\nightly_download.py
 
 echo.
 echo ============================================

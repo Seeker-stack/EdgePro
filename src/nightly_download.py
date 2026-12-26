@@ -1,6 +1,6 @@
 import sys as _sys, os as _os
 _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
-"""
+r"""
 nightly_download.py
 -------------------
 Edge Pro — Nightly batch downloader (production layout)
@@ -27,10 +27,12 @@ import ta
 import paths
 from fetch_tv_tickers import fetch_all_tv_tickers
 from tradingview_client import TradingViewClient
+from volume_module import ath_of
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 
-DOWNLOAD_PERIOD     = "1y"
+DOWNLOAD_PERIOD     = "max"     # full history, so ATH is a true all-time high
+KEEP_ROWS           = 400       # bars saved per stock (12M RS + momentum need 274)
 DELAY_SECONDS       = 1.4
 BENCH_DELAY         = 1.0
 ATH_PCT             = 0.10      # within 10 % of all-time high
@@ -141,7 +143,7 @@ def is_near_high(df: pd.DataFrame) -> tuple[bool, str]:
 
     current  = float(close.iloc[-1])
     high_52w = float(close.tail(252).max())
-    ath      = float(close.max())
+    ath      = ath_of(df)
 
     near_ath = current >= ath      * (1 - ATH_PCT)
     near_52w = current >= high_52w * (1 - HIGH_52W_PCT)
@@ -180,8 +182,13 @@ def save_csv(df: pd.DataFrame, path: str) -> None:
     df_save.to_csv(path, index=False)
 
 
-def remove_stale_csvs(survivors: set[str]) -> int:
-    """Remove CSVs from all market subdirs that are no longer in the passed list."""
+def remove_stale_csvs(filtered: set[str], universe: set[str],
+                      unscanned: set[str]) -> int:
+    """
+    Remove CSVs for tickers that were checked and failed the filter, or that
+    have left the universe. Tickers whose download failed keep their last CSV,
+    and markets in `unscanned` (no scanner results) keep unlisted tickers.
+    """
     removed = 0
     for data_dir in paths.ALL_DATA_DIRS:
         if not os.path.isdir(data_dir):
@@ -190,7 +197,9 @@ def remove_stale_csvs(survivors: set[str]) -> int:
             if not fname.endswith(".csv"):
                 continue
             ticker = fname.replace(".csv", "")
-            if ticker not in survivors:
+            left_universe = (ticker not in universe
+                             and paths.ticker_market(ticker) not in unscanned)
+            if ticker in filtered or left_universe:
                 os.remove(os.path.join(data_dir, fname))
                 log.info(f"  Removed stale: {ticker}.csv")
                 removed += 1
@@ -215,10 +224,15 @@ def main():
 
     # ── Step 0: Fetch ASX + US from TradingView market movers ─────────────
     log.info("\n[0/3] Fetching ASX + US tickers from TradingView...")
+    unscanned = {"ASX", "US"}       # markets with no scanner results this run
     try:
         asx_tickers, us_tickers = fetch_all_tv_tickers()
         log.info(f"  ASX : {len(asx_tickers)} tickers")
         log.info(f"  US  : {len(us_tickers)} tickers")
+        if asx_tickers:
+            unscanned.discard("ASX")
+        if us_tickers:
+            unscanned.discard("US")
 
         existing = set(tickers)
         new_asx  = [t for t in asx_tickers if t not in existing]
@@ -265,6 +279,7 @@ def main():
 
         df = add_indicators(df)
         dest = os.path.join(paths.market_dir(sym), f"{sym}.csv")
+        df = df.tail(KEEP_ROWS)
         save_csv(df, dest)
         log.info(f"         → SAVED [{reason}]  rows={len(df)}")
         passed.append(sym)
@@ -318,8 +333,7 @@ def main():
         tv_fail.append(str(e))
 
     # ── Cleanup stale CSVs ─────────────────────────────────────────────────
-    survivors = set(passed)
-    removed   = remove_stale_csvs(survivors)
+    removed = remove_stale_csvs({s for s, _ in filtered}, set(tickers), unscanned)
 
     # ── Summary ───────────────────────────────────────────────────────────
     elapsed = (datetime.now() - start_time).seconds

@@ -25,6 +25,17 @@ import pandas as pd
 import numpy as np
 
 
+def ath_of(df: pd.DataFrame) -> float:
+    """
+    All-time-high close. Saved CSVs hold only recent bars, so prefer their ATH
+    column (computed from full history) over the max of the rows present.
+    """
+    high = float(df["CLOSE"].max())
+    if "ATH" in df.columns and pd.notna(df["ATH"].iloc[-1]):
+        high = max(high, float(df["ATH"].iloc[-1]))
+    return high
+
+
 class VolumeAnalyser:
     """
     Calculates all volume-based metrics from an OHLCV DataFrame.
@@ -167,7 +178,7 @@ class VolumeAnalyser:
         """
         close   = float(self.df["CLOSE"].iloc[-1])
         h52     = float(self.df["CLOSE"].tail(252).max())
-        ath     = float(self.df["CLOSE"].max())
+        ath     = ath_of(self.df)
         rvol    = self.relative_volume()
         vol_ok  = rvol >= 1.5
 
