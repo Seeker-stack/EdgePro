@@ -1,90 +1,179 @@
 # Edge Pro - Positional Trading System
 
-A Python desktop application for multi-market positional stock trading across NSE (India), ASX (Australia), and US markets. Combines nightly data acquisition, relative strength analysis, volume conviction scoring, and sector rotation tracking in a single Tkinter interface.
+Edge Pro is a Windows desktop app for finding, ranking and sizing multi-week positional trades on NSE (India), ASX (Australia) and US stocks.
+
+It has two parts:
+
+- **The download** picks stocks automatically, fetches their prices and saves them as CSV files.
+- **The app** reads those files and shows rankings, screens, charts and a position sizer.
+
+## Table of Contents
+
+- [Quick Start](#quick-start)
+- [Setup](#setup)
+- [Daily Use](#daily-use)
+- [How Stocks Are Selected](#how-stocks-are-selected)
+- [Project Structure](#project-structure)
+- [Folder Structure](#folder-structure)
+- [App Tabs](#app-tabs)
+- [How Scores Are Calculated](#how-scores-are-calculated)
+- [Configuration](#configuration)
+- [Troubleshooting](#troubleshooting)
+- [Known Limitations](#known-limitations)
 
 ---
 
 ## Quick Start
 
-| When | Command | What it does |
-|------|---------|-------------|
-| **Once** (first time) | `python reorganize.py` | Creates folder structure, migrates files |
-| **Once** (first time) | `uv run src\nightly_download.py` | First data download |
-| **Every evening** | `FetchAndDownload.bat` | Downloads all stocks (NSE + ASX + US) |
-| **Every morning** | `EdgePro.bat` | Launches the trading UI |
+| When | What to do | What it does |
+|------|------------|--------------|
+| Once | Follow [Setup](#setup) | Installs packages and schedules the download |
+| Tuesday to Saturday, 08:30 Sydney time | Nothing | The scheduled task downloads new data (about 25-30 minutes) |
+| When you want to trade | Double-click `EdgePro.bat` | Opens the app |
+| Any time | Double-click `FetchAndDownload.bat` | Runs the download by hand |
 
 ---
 
-## Table of Contents
+## Setup
 
-- [Overview](#overview)
-- [Architecture](#architecture)
-- [Folder Structure](#folder-structure)
-- [Modules](#modules)
-- [Dependencies](#dependencies)
-- [Setup](#setup)
-- [Configuration](#configuration)
-- [Script Execution Sequence](#script-execution-sequence)
-- [Daily Workflow](#daily-workflow)
-- [Data Flow](#data-flow)
-- [Tab Reference](#tab-reference)
+**You need:** Windows 10 or 11, Python 3.14 or newer, and the [uv](https://docs.astral.sh/uv/) package manager.
+
+1. **Get the code into `C:\StockData`.** The launchers expect this location.
+
+   ```powershell
+   git clone https://github.com/Seeker-stack/EdgePro.git C:\StockData
+   ```
+
+2. **Install uv**, if you don't have it. Then open a new terminal.
+
+   ```powershell
+   powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
+   ```
+
+3. **Install the packages.**
+
+   ```powershell
+   cd C:\StockData
+   uv sync
+   ```
+
+4. **Run the first download.** This creates the data folders. Keep the window open until it says `Nightly download complete`.
+
+   ```powershell
+   uv run src\nightly_download.py
+   ```
+
+5. **Open the app.**
+
+   ```powershell
+   uv run src\edge_pro.py
+   ```
+
+6. **Schedule the download** (optional). Run this once in PowerShell:
+
+   ```powershell
+   $action   = New-ScheduledTaskAction -Execute 'C:\StockData\launchers\run_nightly.bat' -WorkingDirectory 'C:\StockData'
+   $trigger  = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Tuesday,Wednesday,Thursday,Friday,Saturday -At '08:30'
+   $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RunOnlyIfNetworkAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)
+   Register-ScheduledTask -TaskName 'Edge Pro Download' -Action $action -Trigger $trigger -Settings $settings
+   ```
+
+   The task uses the PC's local time. 08:30 suits Sydney, because the NSE, ASX and US sessions have all closed by then. In another time zone, choose a time after the US close and before your market opens.
+
+> **Don't run `reorganize.py`.** It was a one-time tool for moving an older version into this layout. On a current copy it would move the README and launchers out of the main folder.
 
 ---
 
-## Overview
+## Daily Use
 
-**Markets covered:** NSE, ASX, US (NYSE/NASDAQ)  
-**Trading style:** Positional (swing/trend following, multi-week holding periods)  
-**Data source:** yfinance (OHLCV), TradingView Scanner API (market movers)  
-**Filter logic:** ATH within 10% OR 52-week high within 5%  
-**Benchmark set:** 15 indices including Nifty 50, Bank Nifty, S&P 500, ASX 200, Nasdaq, FTSE, Nikkei, gold, crude, BTC  
+1. The scheduled task runs at 08:30 and usually finishes by about 09:00. You need to be signed in to Windows. If the PC was off, the task runs at the next opportunity.
+2. Open `EdgePro.bat`. If the app is already open, click **Refresh** on the Dashboard.
+3. Check the header. It shows the last download date, and how many stocks are hidden and why. It turns amber when any stock has outdated prices.
 
-The system has two entry points:
-
-| Script | Purpose | When to run |
-|--------|---------|-------------|
-| `src/nightly_download.py` | Fetches, filters, and stores all stock data | Every evening after market close |
-| `src/edge_pro.py` | Launches the trading analysis UI | Every morning before market open |
+To pause, change or remove the schedule, open Windows **Task Scheduler** and find **Edge Pro Download**.
 
 ---
 
-## Architecture
+## How Stocks Are Selected
+
+Selection is automatic. There is no list to maintain.
+
+| Market | Starts from | Source |
+|--------|-------------|--------|
+| NSE | Current Nifty 500 members | NSE website |
+| US | 500 largest companies | TradingView scanner |
+| ASX | 300 largest companies | TradingView scanner |
+| Any | Optional extras in `Tickers.txt` | You |
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                      EDGE PRO — UI LAYER                        │
-│  edge_pro.py  (Tkinter, 1410 lines, 8 tabs)                    │
-│                                                                  │
-│  Dashboard  │ Screener │ RS Analyser │ Risk Sizer               │
-│  Nightly    │ TV Screener │ RS Rankings │ Price-Vol Analysis     │
-└──────┬───────────┬──────────────┬──────────────┬───────────────┘
-       │           │              │              │
-       ▼           ▼              ▼              ▼
-  theme.py   rs_rankings_    volume_       tradingview_
-  (UI style)  module.py      module.py     client.py
-                (RS + MF)    (VCS + OBV)   (screener)
-       │
-       ▼
-  paths.py  ←──── single source of truth for all file paths
-       │
-       ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                   DATA LAYER (C:\StockData\)                    │
-│  data/nse/    data/asx/    data/us/    data/benchmarks/         │
-│  screeners/   cache/       logs/       exports/                 │
-└─────────────────────────────────────────────────────────────────┘
-       ▲
-       │
-┌─────────────────────────────────────────────────────────────────┐
-│                  NIGHTLY PIPELINE                                │
-│  nightly_download.py                                            │
-│    │                                                             │
-│    ├── Step 0: fetch_tv_tickers.py  ← TradingView Scanner API  │
-│    ├── Step 1: yfinance download + ATH/52W filter               │
-│    ├── Step 2: benchmark download (15 indices)                  │
-│    └── Step 3: tradingview_client.py ← indicator screener      │
-└─────────────────────────────────────────────────────────────────┘
+ NSE website      TradingView scanner      Tickers.txt (optional)
+      |                    |                        |
+      |          liquid and near highs only         |
+      +--------------------+------------------------+
+                           |
+                 Yahoo Finance prices
+                           |
+         Within 10% of all-time high, OR within 5% of 52-week high?
+                 |                          |
+                yes                         no
+                 |                          |
+        save data/<market>/           delete any old CSV
+                 |
+        App hides: outdated prices, ETFs and funds, low trading value
+                 |
+        Rankings, screens and charts
 ```
+
+**When something fails:**
+
+- If NSE or TradingView is unavailable, the last saved list is used.
+- If one stock's download fails, its last CSV is kept, but the app hides it once it is more than 7 days behind its market.
+- If a run is interrupted, start it again. Files saved in the last 6 hours are reused, and old files are only deleted at the end of a complete run.
+
+**Extra tickers:** add one per line to `Tickers.txt`, using Yahoo symbols such as `RELIANCE.NS`, `BHP.AX` or `AAPL`. They must still pass the same filters.
+
+---
+
+## Project Structure
+
+How the code fits together:
+
+```
+ DOWNLOAD                                    APP
+ src/nightly_download.py                     src/edge_pro.py
+   |- fetch_nifty500.py      NSE list          |- universe.py            hides unfit stocks
+   |- fetch_tv_tickers.py    US and ASX lists  |- rs_rankings_module.py  RS Rankings tab
+   |- tradingview_client.py  indicators        |- volume_module.py       volume scores
+   |                                           |- tradingview_client.py  TV Screener tab
+   |                                           |- theme.py               colours and header
+   v                                           ^
+ data/   screeners/   cache/   logs/  ---------+
+
+ src/paths.py defines every file and folder location used by both.
+```
+
+| File in `src/` | Role |
+|----------------|------|
+| `edge_pro.py` | The app. **Start here to run it.** |
+| `nightly_download.py` | The download. **Start here to update data.** |
+| `fetch_nifty500.py` | Gets the current Nifty 500 members from NSE |
+| `fetch_tv_tickers.py` | Picks large, liquid US and ASX stocks near their highs |
+| `tradingview_client.py` | Calculates RSI, MACD, Bollinger Bands, ATR and averages from Yahoo prices |
+| `universe.py` | Decides which stocks are fit to rank and screen |
+| `rs_rankings_module.py` | Relative strength scores, momentum and sector rankings |
+| `volume_module.py` | Volume Conviction Score, breakouts, OBV and money flow |
+| `theme.py` | Colours, fonts and the header with market clocks |
+| `paths.py` | Every file and folder location |
+| `fetch_ath_tickers.py` | Old ticker scraper, no longer used |
+| `main.py` | Unused placeholder |
+
+**Download steps:**
+
+1. Build the ticker list from NSE, TradingView and `Tickers.txt`.
+2. Download each stock's full price history, apply the filter, add indicators and save the last 400 days.
+3. Download 15 benchmarks: major indices, the US dollar, Bitcoin and commodities.
+4. Save extra indicators for up to 20 NSE, 10 ASX and 10 US stocks.
+5. Delete CSVs for stocks that no longer qualify, then write a summary.
 
 ---
 
@@ -92,432 +181,128 @@ The system has two entry points:
 
 ```
 C:\StockData\
-│
-├── src\                         ← all Python source
-│   ├── edge_pro.py              ← main application (entry point)
-│   ├── nightly_download.py      ← data pipeline (entry point)
-│   ├── fetch_tv_tickers.py      ← TradingView market movers fetcher
-│   ├── tradingview_client.py    ← yfinance-based screener client
-│   ├── volume_module.py         ← volume analysis engine
-│   ├── rs_rankings_module.py    ← relative strength ranking engine
-│   ├── theme.py                 ← UI theme and style definitions
-│   ├── universe.py              ← hides funds, outdated and thinly traded stocks
-│   └── paths.py                 ← central path configuration
-│
-├── data\
-│   ├── nse\                     ← RELIANCE.NS.csv, INFY.NS.csv …
-│   ├── asx\                     ← BHP.AX.csv, CBA.AX.csv …
-│   ├── us\                      ← AAPL.csv, NVDA.csv …
-│   └── benchmarks\              ← NSEI.csv, GSPC.csv, AXJO.csv …
-│
-├── screeners\                   ← TradingView_NSE/ASX/US.csv
-├── cache\                       ← sector_cache.json, last_run_summary.txt
-├── logs\                        ← nightly_YYYYMMDD.log
-├── exports\                     ← manual CSV exports from UI
-├── launchers\                   ← original bat files (reference copies)
-├── docs\                        ← documentation
-├── archive\                     ← deprecated scripts
-│
-├── EdgePro.bat                  ← launch UI (double-click)
-├── FetchAndDownload.bat         ← run nightly pipeline (double-click)
-├── Tickers.txt                  ← your own extra tickers (one per line)
-├── pyproject.toml               ← uv project config
-├── uv.lock                      ← dependency lock
-└── .gitignore
+|
+|-- EdgePro.bat               Opens the app
+|-- FetchAndDownload.bat      Runs the download by hand
+|-- Tickers.txt               Optional extra tickers
+|-- README.md                 This file
+|-- pyproject.toml            Package list
+|-- uv.lock                   Exact package versions
+|-- reorganize.py             Old one-time migration tool (don't run)
+|
+|-- src\                      All Python code (see Project Structure)
+|
+|-- launchers\
+|   |-- run_nightly.bat       Used by the scheduled task
+|   `-- ...                   Other copies of the launchers
+|
+|-- docs\                     Older setup notes; this README replaces them
+|
+|   Created on your PC and not stored in Git:
+|
+|-- data\
+|   |-- nse\                  One CSV per stock, e.g. MCX.NS.csv
+|   |-- asx\                  e.g. ANZ.AX.csv
+|   |-- us\                   e.g. AAPL.csv
+|   `-- benchmarks\           e.g. NSEI.csv, GSPC.csv, AXJO.csv
+|
+|-- screeners\                TradingView_NSE.csv, _ASX.csv and _US.csv
+|
+|-- cache\
+|   |-- last_run_summary.txt  Result of the last download
+|   |-- nifty500_tickers.txt  Last Nifty 500 list
+|   |-- tv_asx_tickers.txt    Last ASX selection
+|   |-- tv_us_tickers.txt     Last US selection
+|   |-- quote_types.json      Security types, used to hide ETFs and funds
+|   `-- sector_cache.json     Sector for each stock
+|
+|-- logs\                     nightly_YYYYMMDD.log, one per day
+|-- exports\                  CSV files you export from the app
+`-- archive\                  Old files kept for reference
 ```
 
 ---
 
-## Modules
+## App Tabs
 
-### `src/edge_pro.py` — Main Application
-Tkinter desktop UI. 8 tabs, all auto-populated on startup from data in `data/`.
+| Tab | What it shows |
+|-----|---------------|
+| Dashboard | Watchlist, 120-day price chart with EMA 21/55/150, and a 55-day line against the benchmark |
+| Screener | Stocks matching a template: Minervini Stage 2, VCP Setup, CAN SLIM, Near ATH + Momentum, or All |
+| RS Analyser | One stock against its benchmark, a market comparison matrix, and commodities |
+| Risk Sizer | Share quantity from capital, risk %, entry, stop and target. Also shows data health and hidden stocks |
+| Nightly | Summary of the last download, and a button to run it now |
+| TV Screener | Indicators on demand for symbols you type in. Uses Yahoo data |
+| RS Rankings | Relative strength over 1, 3, 6 and 12 months, momentum, money flow and sector rankings |
+| Price-Vol | Volume Conviction Score with price, OBV and money flow charts |
 
-| Tab | Description |
-|-----|-------------|
-| Dashboard | Price chart (120d), EMA 21/55/150, RS line vs benchmark, key metrics |
-| Screener | Filterable stock list with RSI, ADX, EMA stage, ATH proximity |
-| RS Analyser | RS score matrix, RS line chart, commodity comparison |
-| Risk Sizer | Position sizing calculator (risk %, ATR-based stop) |
-| Nightly | Trigger nightly download from UI, view log output |
-| TV Screener | On-demand TradingView indicator fetch per market |
-| RS Rankings | Multi-period RS scores, momentum, MoneyFlow rank, sector ranking |
-| Price-Vol Analysis | VCS scoring, breakout detection, OBV chart, MoneyFlow chart |
-
-**Does not run standalone.** Requires `data/` to be populated by `nightly_download.py`.
+The app works from saved files. It only goes online for the TV Screener tab and to look up missing sectors in the background.
 
 ---
 
-### `src/nightly_download.py` — Data Pipeline
-Batch downloader. Run every evening. Four sequential steps:
+## How Scores Are Calculated
 
-```
-Step 0: fetch_nifty500.py    →  current Nifty 500 members from NSE
-        fetch_tv_tickers.py  →  largest liquid ASX + US stocks near highs
-Step 1: yfinance download     →  full daily OHLCV history per ticker + indicator calc
-Step 2: benchmark download    →  15 global indices
-Step 3: tradingview_client    →  RSI, MACD, ATR, Bollinger, MAs for top symbols
-```
+**RS Rankings.** Each stock's return is ranked from 0 to 100 against the other stocks shown for its market.
 
-**Filter logic (Step 1):**
-- `ATH_PCT = 0.10` → include if close ≥ ATH × 0.90
-- `HIGH_52W_PCT = 0.05` → include if close ≥ 52W high × 0.95
-- `SKIP_IF_FRESH = 6` → skip re-download if CSV < 6 hours old
+- Composite = 40% of the 12-month rank + 20% each of the 6, 3 and 1-month ranks. A newer stock without enough history uses only the periods it has.
+- Momentum = composite now minus composite 21 trading days ago.
 
-Saves CSVs to `data/nse/`, `data/asx/`, `data/us/`. Keeps the last 400 bars per stock; the `ATH` column comes from full history. Removes CSVs for stocks that fail the filter or leave the universe, but keeps the last CSV when a download or market scan fails. Writes `cache/last_run_summary.txt`.
+**Volume Conviction Score (0-100).**
 
----
+| Component | Maximum points |
+|-----------|----------------|
+| Volume well above its 20-day average | 30 |
+| On-balance volume (OBV) at or near its 52-week high | 25 |
+| More accumulation days than distribution days | 20 |
+| Volume drying up near the 21-day EMA | 15 |
+| Rising 20-day money flow | 10 |
 
-### `src/fetch_nifty500.py` — Nifty 500 List
-Downloads the current index members from NSE on every nightly run and saves them to `cache/nifty500_tickers.txt`. Uses that saved copy if NSE is unavailable. `Tickers.txt` is optional, for any extra tickers you want to follow.
-
----
-
-### `src/fetch_tv_tickers.py` — TradingView Market Movers
-Queries TradingView's internal Scanner API directly (no browser, no tvDatafeed). Scans the 500 largest US and 300 largest ASX companies, and returns those that are liquid and near their ATH or 52-week high. ETFs and funds are left out. If a scan fails, the last saved list is used.
-
-- Endpoint: `https://scanner.tradingview.com/{market}/scan`
-- Markets: `australia` → `.AX` suffix, `america` → no suffix
-- Filter thresholds mirror `nightly_download.py` (`ATH_PCT`, `HIGH_52W_PCT`)
-- Saves ticker lists to `cache/tv_asx_tickers.txt` and `cache/tv_us_tickers.txt`
-
-Called automatically by `nightly_download.py` at Step 0. Can also run standalone:
-```powershell
-uv run src\fetch_tv_tickers.py
-```
-
----
-
-### `src/tradingview_client.py` — Screener Client
-Uses yfinance to calculate 16 technical indicators per symbol. No tvDatafeed dependency.
-
-**Indicators returned:** Close, RSI(14), MACD, MACD Signal, MACD Histogram, SMA 20/50/200, EMA 12/26, Bollinger Bands (upper/middle/lower), ATR(14), 52W High, 52W Low.
-
-**Symbol suffix handling:** Automatically adds/strips `.NS`, `.AX` based on market parameter. Handles MultiIndex columns from newer yfinance versions.
-
-**Rate limiting:** 0.5s minimum between requests.
-
-```python
-from tradingview_client import TradingViewClient
-client = TradingViewClient()
-df = client.fetch_screener_data(['RELIANCE', 'INFY'], 'NSE')
-```
-
----
-
-### `src/volume_module.py` — Volume Analysis Engine
-Core analytics class. All calculations from existing OHLCV data, no external API calls.
-
-```python
-from volume_module import VolumeAnalyser, batch_vcs
-va = VolumeAnalyser(df)      # df: OHLCV DataFrame from data/
-m  = va.metrics()            # returns all metrics as dict
-```
-
-**`VolumeAnalyser` methods:**
-
-| Method | Returns | Description |
-|--------|---------|-------------|
-| `relative_volume()` | float | Today's volume / 20-day average volume |
-| `volume_dry_up()` | bool | Volume < 0.5× avg for 5 days AND price within 3% of EMA21 |
-| `accum_dist_days(25)` | dict | Accumulation/distribution day count over N sessions |
-| `obv_analysis()` | dict | OBV trend (Rising/Flat/Falling) + new 52W high flag |
-| `money_flow()` | dict | Close × Volume, 20-day MA, trend direction |
-| `breakout_signal()` | dict | ATH/52W breakout with volume confirmation |
-| `vcs()` | dict | Volume Conviction Score (0–100), component breakdown |
-| `metrics()` | dict | All of the above in one call |
-
-**VCS scoring:**
-
-| Component | Max points |
-|-----------|-----------|
-| Volume surge (> 1.5× avg) | 30 |
-| OBV at 52W high | 25 |
-| Accumulation/Distribution ratio ≥ 2.0 | 20 |
-| Volume Dry-Up at support | 15 |
-| MoneyFlow 20MA rising | 10 |
-| **Total** | **100** |
-
-`batch_vcs(stocks)` processes all loaded stocks and returns a DataFrame sorted by VCS descending. Used by the Price-Vol Analysis tab.
-
----
-
-### `src/rs_rankings_module.py` — RS Rankings Engine
-Calculates multi-period relative strength scores and sector rankings.
-
-**RS calculation:**
-- Periods: 1M (21 bars), 3M (63), 6M (126), 12M (252 bars)
-- Method: percentile rank of N-day return within same market (NSE vs NSE, ASX vs ASX, US vs US)
-- Composite: `0.40 × RS_12M + 0.20 × RS_6M + 0.20 × RS_3M + 0.20 × RS_1M`
-- Momentum: composite score now minus composite score 21 bars ago
-- MoneyFlow Rank: percentile rank of `Close × Volume` 20-day MA within market
-
-**Sector data:** Pre-seeded for 80+ common NSE/ASX/US stocks (`SEED_SECTORS` dict). Missing sectors fetched from yfinance in background thread and persisted to `cache/sector_cache.json`.
-
----
-
-### `src/theme.py` — UI Theme
-Applies global Tkinter/ttk styling. Contains `Header` widget (dark navbar with live market clocks), button factories, and color token definitions.
-
-**Key exports:**
-- `theme.apply(root)` — call once in `EdgePro.__init__`
-- `theme.Header(root)` — dark header bar with NSE/ASX/NYSE clocks
-- `theme.P` — color token dict
-- `theme.btn_primary(parent, text, command)` — styled button
-- `theme.zebra(tree)` — apply alternating row colors to any Treeview
-
-Requires `pytz` for timezone-aware market open/close detection.
-
----
-
-### `src/universe.py` — Stock Eligibility
-Hides ETFs and mutual funds (by Yahoo security type, cached in `cache/quote_types.json`) from every ranking and screen. Also hides stocks when their prices are more than 7 days behind their market, or their median daily traded value over 20 sessions is too low (NSE ₹1 crore, ASX A$500k, US $1M). CSVs stay on disk. Hidden stocks are counted in the header and named under Risk Sizer → Data health. Limits are at the top of the file.
-
----
-
-### `src/paths.py` — Central Path Configuration
-Single source of truth for all file and directory paths. Every other module imports this.
-
-```python
-import paths
-paths.ROOT          # C:\StockData
-paths.NSE_DIR       # C:\StockData\data\nse
-paths.BENCH_DIR     # C:\StockData\data\benchmarks
-paths.SECTOR_CACHE  # C:\StockData\cache\sector_cache.json
-paths.market_dir("RELIANCE.NS")   # returns NSE_DIR
-paths.ticker_market("BHP.AX")     # returns "ASX"
-paths.ensure_dirs()               # creates all directories
-```
-
-**To relocate the project:** change `ROOT` on line 9. All paths update automatically.
-
----
-
-## Dependencies
-
-**Runtime (installed via uv):**
-
-| Package | Version | Used by |
-|---------|---------|---------|
-| `pandas` | ≥ 2.0 | all modules |
-| `yfinance` | ≥ 0.2 | nightly_download, tradingview_client |
-| `ta` | ≥ 0.10 | nightly_download (RSI, ADX, EMA) |
-| `matplotlib` | ≥ 3.7 | edge_pro (charts) |
-| `Pillow` | ≥ 10.0 | edge_pro (chart → canvas conversion) |
-| `requests` | ≥ 2.31 | fetch_tv_tickers (Scanner API) |
-| `pytz` | ≥ 2023.3 | theme (market clocks) |
-
-**Standard library (no install needed):** `tkinter`, `threading`, `queue`, `json`, `os`, `time`, `logging`
-
----
-
-## Setup
-
-**Requirements:** Python 3.11+, [uv](https://docs.astral.sh/uv/) package manager, Windows (tested on Windows 10/11)
-
-```powershell
-# 1. Clone or extract to C:\StockData
-
-# 2. Install uv if not already installed
-powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
-
-# 3. Create virtual environment and install dependencies
-cd C:\StockData
-uv sync
-
-# 4. Reorganise folder structure (first time only)
-python reorganize.py
-
-# 5. Optional: add extra symbols to Tickers.txt (one per line).
-#    NSE, ASX and US stocks are selected automatically.
-
-# 6. Run first nightly download
-uv run src\nightly_download.py
-
-# 7. Launch Edge Pro
-uv run src\edge_pro.py
-```
+**Benchmarks.** NSE stocks are compared with the Nifty 50 (major banks with Bank Nifty), ASX stocks with the ASX 200, and US stocks with the S&P 500.
 
 ---
 
 ## Configuration
 
-All tunable parameters are at the top of their respective scripts.
+Settings are at the top of each file.
 
-### `src/nightly_download.py`
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `ATH_PCT` | `0.10` | Include stock if close ≥ ATH × (1 − ATH_PCT) |
-| `HIGH_52W_PCT` | `0.05` | Include stock if close ≥ 52W high × (1 − HIGH_52W_PCT) |
-| `SKIP_IF_FRESH` | `6` | Skip download if CSV modified within N hours |
-| `DOWNLOAD_PERIOD` | `"max"` | yfinance period string (full history, for a true ATH) |
-| `KEEP_ROWS` | `400` | Bars saved per stock (12M RS + momentum need 274) |
-| `DELAY_SECONDS` | `1.4` | Pause between ticker downloads (rate limiting) |
-| `BENCHMARKS` | dict | 15 global indices — add/remove as needed |
-
-### `src/fetch_tv_tickers.py`
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `SCAN_LIMIT` | US 500, ASX 300 | Largest companies scanned per market |
-| `ATH_PCT` | `0.10` | Must match nightly_download.py |
-| `HIGH_52W_PCT` | `0.05` | Must match nightly_download.py |
-
-### `src/rs_rankings_module.py`
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `PERIODS` | `{1M:21, 3M:63, 6M:126, 12M:252}` | Trading days per RS period |
-| `WEIGHTS` | `{12M:0.40, 6M:0.20, 3M:0.20, 1M:0.20}` | Composite RS weights |
-| `SHIFT` | `21` | Bars back for RS momentum calculation |
-
-### `src/paths.py`
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `ROOT` | `C:\StockData` | Project root — change here to relocate entire project |
+| File | Setting | Default | Meaning |
+|------|---------|---------|---------|
+| `nightly_download.py` | `ATH_PCT` | `0.10` | Maximum distance below the all-time high |
+| | `HIGH_52W_PCT` | `0.05` | Maximum distance below the 52-week high |
+| | `KEEP_ROWS` | `400` | Days saved per stock. Scores need at least 274 |
+| | `SKIP_IF_FRESH` | `6` | Reuse files saved within this many hours |
+| | `DELAY_SECONDS` | `1.4` | Pause between stocks, to avoid being blocked by Yahoo |
+| | `BENCHMARKS` | 15 items | Benchmarks to download |
+| `fetch_tv_tickers.py` | `SCAN_LIMIT` | US 500, ASX 300 | Largest companies to scan |
+| | `ATH_PCT`, `HIGH_52W_PCT` | as above | Keep the same as `nightly_download.py` |
+| `universe.py` | `MIN_TRADED_VALUE` | NSE ₹1 crore, ASX A$500k, US $1M | Minimum value traded per day |
+| | `MAX_LAG_DAYS` | `7` | Hide stocks this many days behind their market |
+| `rs_rankings_module.py` | `PERIODS`, `WEIGHTS` | see above | Periods and weights in the composite score |
 
 ---
 
-## Script Execution Sequence
+## Troubleshooting
 
-### One-time (initial setup only)
-
-```
-1. python reorganize.py          → creates folder structure, moves files
-2. uv run src\nightly_download.py → first data download
-3. uv run src\edge_pro.py         → verify UI loads correctly
-```
-
-### Recurring (every evening, after market close)
-
-```
-uv run src\nightly_download.py
-  └── calls fetch_tv_tickers.py  [Step 0]  fetch ASX+US symbols from TradingView
-  └── yfinance download loop     [Step 1]  download + filter all tickers
-  └── benchmark download         [Step 2]  15 global indices
-  └── calls tradingview_client   [Step 3]  indicator screener CSVs
-```
-
-Single command. All sub-scripts are called internally. Do not run sub-scripts manually as part of the nightly routine.
-
-### Recurring (every morning, before market open)
-
-```
-uv run src\edge_pro.py
-```
-
-Reads from `data/`, `screeners/`, `cache/`. Does not make network calls on startup.
-
-### Standalone (on-demand only)
-
-```
-uv run src\fetch_tv_tickers.py    → test TradingView Scanner API, view tickers
-uv run src\tradingview_client.py  → test indicator fetch for RELIANCE, BHP, AAPL
-```
+| Problem | What to do |
+|---------|------------|
+| The app shows no stocks | Run `FetchAndDownload.bat` and wait for `Nightly download complete` |
+| Prices look old | Check the date in the header, then the newest file in `logs\` |
+| The download stopped partway | Run it again. Recently saved files are reused |
+| A stock is missing | It may not be near its high. Otherwise look under Risk Sizer > Data health for hidden stocks |
+| `possibly delisted` in the log | Yahoo has no data for that symbol. The rest of the run is not affected |
+| The scheduled task didn't run | Check that the PC was on and you were signed in, then look at **Edge Pro Download** in Task Scheduler |
+| `uv` is not recognised | Open a new terminal, or install uv again (Setup, step 2) |
 
 ---
 
-## Daily Workflow
+## Known Limitations
 
-```
-18:00  Market closes (NSE)
-18:30  Double-click FetchAndDownload.bat   → runs nightly_download.py
-       └─ ~5–10 min depending on universe size
-       └─ Check logs\nightly_YYYYMMDD.log for errors
-
-08:30  Double-click EdgePro.bat            → launches UI
-       └─ Dashboard auto-loads first stock from watchlist
-       └─ RS Rankings tab populates in ~1 sec
-       └─ Price-Vol Analysis tab populates in ~2 sec
-```
-
----
-
-## Data Flow
-
-```
-Tickers.txt (NSE)
-    │
-    ▼
-nightly_download.py
-    │
-    ├── fetch_tv_tickers.py ──► TradingView Scanner API
-    │       └── returns ASX + US symbols near ATH/52W high
-    │
-    ├── yfinance.download() ──► Yahoo Finance API
-    │       └── full daily OHLCV history per ticker
-    │       └── filter: ATH_PCT / HIGH_52W_PCT
-    │       └── add: RSI, ADX, EMA21/55/150/200, ATH, High52W
-    │       └── save: data/{market}/{ticker}.csv
-    │
-    ├── yfinance.download() ──► 15 benchmarks
-    │       └── save: data/benchmarks/{name}.csv
-    │
-    └── tradingview_client ──► yfinance (indicator calc)
-            └── RSI, MACD, ATR, Bollinger, SMA/EMA
-            └── save: screeners/TradingView_{NSE|ASX|US}.csv
-
-edge_pro.py
-    │
-    ├── load_stocks()   ← reads all CSVs from data/{nse,asx,us}/
-    ├── load_benchmarks() ← reads all CSVs from data/benchmarks/
-    │
-    ├── rs_rankings_module.calc_rs_df()
-    │       └── percentile rank within market per period
-    │       └── composite RS, momentum, MoneyFlow rank
-    │       └── sector lookup from cache/sector_cache.json
-    │
-    └── volume_module.batch_vcs()
-            └── VolumeAnalyser per stock
-            └── VCS score, OBV, MoneyFlow, breakout, VDU
-```
-
----
-
-## Tab Reference
-
-### Dashboard
-- Stock list on left (watchlist filtered by ATH/52W proximity)
-- Price chart: 120-day daily OHLCV + EMA 21/55/150
-- RS line: stock vs benchmark (Nifty 50 for NSE, ASX 200 for ASX, S&P 500 for US), normalised to 1.0 at start of 55-day window
-- Metrics: ticker, last close, % from ATH, RS score, RSI, ADX, Stage (Stage 2 = close > EMA21 > EMA55 > EMA150)
-
-### RS Rankings
-- **RS table:** Rank, Ticker, Market, Sector, RS_1M, RS_3M, RS_6M, RS_12M, Composite, Momentum, MF Rank, Signal
-- **Sector table:** Sector, Market, Avg RS, stock count, best/worst stock
-- Filters: market (All/NSE/ASX/US), sort by any column
-- Momentum column: positive = RS improving vs 4 weeks ago, negative = deteriorating
-- MF Rank: percentile rank of 20-day average money flow within market
-
-### Price-Vol Analysis
-- Left panel: all stocks ranked by VCS (green ≥ 70, yellow 45–69, red < 45)
-- Right panel on selection:
-  - 7 metric chips: VCS score, RVOL, breakout signal, A/D ratio, OBV trend, MoneyFlow trend
-  - VCS breakdown bar: shows point contribution of each component
-  - 3-panel chart: Price + Volume bars (green/red) → OBV + MA → MoneyFlow + MA
-
-### Screener
-- Full universe sortable by any column
-- Columns: Ticker, Market, Close, RSI, ADX, EMA21, EMA55, EMA150, AvgVol20, VolumeSpike, High52W, Low52W, ATH
-- Export to `exports/` as CSV
-
-### Risk Sizer
-- Inputs: portfolio size, risk %, entry price, stop price, commission
-- Outputs: position size (shares), capital at risk, commission cost, reward/risk ratio
-
----
-
-## Notes
-
-**yfinance MultiIndex columns:** Newer versions return tuple columns `('Close', 'RELIANCE.NS')`. All modules handle this via explicit flattening before processing.
-
-**TradingView Scanner API:** No authentication required. Returns `HTTP 400` if payload contains unsupported filter operations (e.g. `nempty`). Current implementation uses only `egreater` filters with client-side ATH/52W filtering.
-
-**Sector cache:** Built progressively. First run shows `—` for unknown sectors. yfinance sector fetch runs in background thread (0.4s delay per ticker, capped at 60 tickers per session). Persisted to `cache/sector_cache.json` and seeded with 80+ pre-mapped common stocks.
-
-**Windows Task Scheduler:** The task `Edge Pro Download` runs `launchers\run_nightly.bat` Tuesday to Saturday at 08:30 Sydney time, when the NSE, ASX and US sessions have all closed. If the PC is off, it runs at the next chance.
+- **RS scores compare only stocks that passed the filter.** A score of 90 means strong among stocks already near their highs, not among the whole market.
+- **The Dashboard and Screener RS score can be extreme** when the benchmark has barely moved. RS Rankings uses a more reliable method.
+- **Est R:R in the Screener is always 2:1**, because the target and stop come from the same volatility figure.
+- **Risk Sizer shows ₹ for every market.** Enter capital and prices in the same currency.
+- **Yahoo Finance and the TradingView scanner are unofficial data sources.** They can change or stop working without notice.
+- **The strategies have not been backtested.** Treat signals as ideas to research, not as financial advice.
 
 ---
 
