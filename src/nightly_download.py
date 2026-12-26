@@ -40,7 +40,7 @@ BENCH_DELAY         = 1.0
 ATH_PCT             = 0.10      # within 10 % of all-time high
 HIGH_52W_PCT        = 0.05      # within  5 % of 52-week high
 MIN_ROWS            = 50
-SKIP_IF_FRESH       = 20        # skip re-download if CSV modified < N hours ago
+SKIP_IF_FRESH       = 6         # skip re-download if CSV modified < N hours ago
 
 BENCHMARKS = {
     "NSEI":    "^NSEI",
@@ -79,8 +79,7 @@ log = logging.getLogger(__name__)
 
 def load_tickers(path: str) -> list[str]:
     if not os.path.exists(path):
-        log.error(f"Tickers.txt not found: {path}")
-        return []
+        return []                   # optional file
     tickers = []
     with open(path) as f:
         for line in f:
@@ -237,10 +236,6 @@ def main():
     log.info("=" * 60)
 
     tickers = load_tickers(paths.TICKER_FILE)
-    if not tickers:
-        log.error("No tickers loaded. Aborting.")
-        return
-
     unscanned = {"NSE", "ASX", "US"}    # markets whose ticker list failed this run
 
     # ── Step 0: Add Nifty 500 members ─────────────────────────────────────
@@ -270,7 +265,11 @@ def main():
         log.info(f"  +{len(new_asx)} ASX  +{len(new_us)} US  → {len(tickers)} total")
 
     except Exception as e:
-        log.warning(f"TradingView ticker fetch failed: {e} — continuing with Tickers.txt")
+        log.warning(f"TradingView ticker fetch failed: {e} — continuing without new ones")
+
+    if not tickers:
+        log.error("No tickers from any source. Aborting.")
+        return
 
     passed, failed, filtered = [], [], []
 

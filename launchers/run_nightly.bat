@@ -1,11 +1,7 @@
 @echo off
-REM ============================================================
-REM  Edge Pro — Nightly Download Launcher
-REM  Save this as: C:\StockData\run_nightly.bat
-REM  Schedule via Windows Task Scheduler (see instructions below)
-REM ============================================================
-
-echo [%date% %time%] Starting Edge Pro nightly download...
+REM Run by the Windows scheduled task "Edge Pro Download".
+title Edge Pro - Scheduled Download
 cd /d C:\StockData
+echo [%date% %time%] Starting Edge Pro download... keep this window open.
 uv run src\nightly_download.py
-echo [%date% %time%] Done.
+exit /b %ERRORLEVEL%

@@ -153,7 +153,7 @@ Batch downloader. Run every evening. Four sequential steps:
 
 ```
 Step 0: fetch_nifty500.py    →  current Nifty 500 members from NSE
-        fetch_tv_tickers.py  →  ASX + US ATH/52W movers from TradingView Scanner
+        fetch_tv_tickers.py  →  largest liquid ASX + US stocks near highs
 Step 1: yfinance download     →  full daily OHLCV history per ticker + indicator calc
 Step 2: benchmark download    →  15 global indices
 Step 3: tradingview_client    →  RSI, MACD, ATR, Bollinger, MAs for top symbols
@@ -162,19 +162,19 @@ Step 3: tradingview_client    →  RSI, MACD, ATR, Bollinger, MAs for top symbol
 **Filter logic (Step 1):**
 - `ATH_PCT = 0.10` → include if close ≥ ATH × 0.90
 - `HIGH_52W_PCT = 0.05` → include if close ≥ 52W high × 0.95
-- `SKIP_IF_FRESH = 20` → skip re-download if CSV < 20 hours old
+- `SKIP_IF_FRESH = 6` → skip re-download if CSV < 6 hours old
 
 Saves CSVs to `data/nse/`, `data/asx/`, `data/us/`. Keeps the last 400 bars per stock; the `ATH` column comes from full history. Removes CSVs for stocks that fail the filter or leave the universe, but keeps the last CSV when a download or market scan fails. Writes `cache/last_run_summary.txt`.
 
 ---
 
 ### `src/fetch_nifty500.py` — Nifty 500 List
-Downloads the current index members from NSE on every nightly run and saves them to `cache/nifty500_tickers.txt`. Uses that saved copy if NSE is unavailable. `Tickers.txt` is for any extra tickers you want to follow.
+Downloads the current index members from NSE on every nightly run and saves them to `cache/nifty500_tickers.txt`. Uses that saved copy if NSE is unavailable. `Tickers.txt` is optional, for any extra tickers you want to follow.
 
 ---
 
 ### `src/fetch_tv_tickers.py` — TradingView Market Movers
-Queries TradingView's internal Scanner API directly (no browser, no tvDatafeed). Returns ASX and US symbols currently near their ATH or 52-week high.
+Queries TradingView's internal Scanner API directly (no browser, no tvDatafeed). Scans the 500 largest US and 300 largest ASX companies, and returns those that are liquid and near their ATH or 52-week high. ETFs and funds are left out. If a scan fails, the last saved list is used.
 
 - Endpoint: `https://scanner.tradingview.com/{market}/scan`
 - Markets: `australia` → `.AX` suffix, `america` → no suffix
@@ -328,11 +328,8 @@ uv sync
 # 4. Reorganise folder structure (first time only)
 python reorganize.py
 
-# 5. Populate Tickers.txt with NSE symbols (one per line)
-#    Example:
-#    RELIANCE.NS
-#    INFY.NS
-#    HDFC.NS
+# 5. Optional: add extra symbols to Tickers.txt (one per line).
+#    NSE, ASX and US stocks are selected automatically.
 
 # 6. Run first nightly download
 uv run src\nightly_download.py
@@ -353,7 +350,7 @@ All tunable parameters are at the top of their respective scripts.
 |-----------|---------|-------------|
 | `ATH_PCT` | `0.10` | Include stock if close ≥ ATH × (1 − ATH_PCT) |
 | `HIGH_52W_PCT` | `0.05` | Include stock if close ≥ 52W high × (1 − HIGH_52W_PCT) |
-| `SKIP_IF_FRESH` | `20` | Skip download if CSV modified within N hours |
+| `SKIP_IF_FRESH` | `6` | Skip download if CSV modified within N hours |
 | `DOWNLOAD_PERIOD` | `"max"` | yfinance period string (full history, for a true ATH) |
 | `KEEP_ROWS` | `400` | Bars saved per stock (12M RS + momentum need 274) |
 | `DELAY_SECONDS` | `1.4` | Pause between ticker downloads (rate limiting) |
@@ -363,7 +360,7 @@ All tunable parameters are at the top of their respective scripts.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `SCAN_LIMIT` | `200` | Max stocks fetched per Scanner API call |
+| `SCAN_LIMIT` | US 500, ASX 300 | Largest companies scanned per market |
 | `ATH_PCT` | `0.10` | Must match nightly_download.py |
 | `HIGH_52W_PCT` | `0.05` | Must match nightly_download.py |
 
@@ -520,11 +517,7 @@ edge_pro.py
 
 **Sector cache:** Built progressively. First run shows `—` for unknown sectors. yfinance sector fetch runs in background thread (0.4s delay per ticker, capped at 60 tickers per session). Persisted to `cache/sector_cache.json` and seeded with 80+ pre-mapped common stocks.
 
-**Windows Task Scheduler:** To automate nightly downloads, create a task pointing to:
-- Program: `C:\StockData\.venv\Scripts\python.exe`
-- Arguments: `C:\StockData\src\nightly_download.py`
-- Start in: `C:\StockData`
-- Trigger: Daily, 18:30
+**Windows Task Scheduler:** The task `Edge Pro Download` runs `launchers\run_nightly.bat` Tuesday to Saturday at 08:30 Sydney time, when the NSE, ASX and US sessions have all closed. If the PC is off, it runs at the next chance.
 
 ---
 

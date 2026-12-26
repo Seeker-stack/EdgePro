@@ -3,8 +3,9 @@ _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
 """
 fetch_tv_tickers.py
 --------------------
-Fetches ATH + 52-week high movers for ASX and US from TradingView's
-internal Scanner API. Saves ticker lists to cache/.
+Picks ASX and US stocks from TradingView's internal Scanner API: the largest
+companies by market value that are liquid and near their highs.
+Saves the lists to cache/ and reuses them when a scan fails.
 
 Usage (standalone):  python fetch_tv_tickers.py
 Usage (imported):    from fetch_tv_tickers import fetch_all_tv_tickers
@@ -13,17 +14,19 @@ Usage (imported):    from fetch_tv_tickers import fetch_all_tv_tickers
 import requests, time, logging, os
 from typing import List, Tuple
 import paths
+from universe import MIN_TRADED_VALUE
 
 log = logging.getLogger(__name__)
 
 SCANNER_BASE    = "https://scanner.tradingview.com/{market}/scan"
-SCAN_LIMIT      = 200
+SCAN_LIMIT      = {"america": 500, "australia": 300}   # largest companies
 REQUEST_TIMEOUT = 20
 DELAY_BETWEEN   = 2.0
 ATH_PCT         = 0.10
 HIGH_52W_PCT    = 0.05
 
 SUFFIX_MAP = {"australia": ".AX", "america": ""}
+MARKET_KEY = {"australia": "ASX", "america": "US"}
 
 HEADERS = {
     "Content-Type": "application/json",
@@ -35,15 +38,16 @@ HEADERS = {
 }
 
 
-def _payload(limit=SCAN_LIMIT) -> dict:
+def _payload(limit: int) -> dict:
     return {
         "filter": [
-            {"left": "close",  "operation": "egreater", "right": 0},
-            {"left": "volume", "operation": "egreater", "right": 0},
+            {"left": "is_primary", "operation": "equal", "right": True},
+            {"left": "type", "operation": "in_range", "right": ["stock", "dr"]},
         ],
         "options": {"lang": "en"},
-        "columns": ["name", "close", "High.All", "price_52_week_high", "volume"],
-        "sort":    {"sortBy": "volume", "sortOrder": "desc"},
+        "columns": ["name", "close", "High.All", "price_52_week_high",
+                    "average_volume_30d_calc"],
+        "sort":    {"sortBy": "market_cap_basic", "sortOrder": "desc"},
         "range":   [0, limit],
     }
 
@@ -51,19 +55,20 @@ def _payload(limit=SCAN_LIMIT) -> dict:
 def _fetch_scanner(market: str) -> List[dict]:
     url = SCANNER_BASE.format(market=market)
     try:
-        resp = requests.post(url, json=_payload(), headers=HEADERS,
+        resp = requests.post(url, json=_payload(SCAN_LIMIT[market]), headers=HEADERS,
                              timeout=REQUEST_TIMEOUT)
         if resp.status_code != 200:
             log.warning(f"Scanner [{market}]: HTTP {resp.status_code} — {resp.text[:200]}")
             return []
         data = resp.json()
-    except requests.RequestException as e:
+    except (requests.RequestException, ValueError) as e:
         log.warning(f"Scanner [{market}]: {e}")
         return []
 
     rows = []
     for item in data.get("data", []):
-        sym = item.get("s", "").split(":")[-1]
+        # Yahoo writes share classes with a dash: BRK.A -> BRK-A
+        sym = item.get("s", "").split(":")[-1].replace(".", "-").replace("/", "-")
         d   = item.get("d", [])
         try:
             rows.append({
@@ -71,19 +76,24 @@ def _fetch_scanner(market: str) -> List[dict]:
                 "close":   float(d[1]) if len(d) > 1 and d[1] else 0,
                 "ath":     float(d[2]) if len(d) > 2 and d[2] else 0,
                 "high_1y": float(d[3]) if len(d) > 3 and d[3] else 0,
+                "avg_vol": float(d[4]) if len(d) > 4 and d[4] else 0,
             })
         except (TypeError, ValueError):
             continue
 
+    if len(rows) < SCAN_LIMIT[market] // 2:
+        log.warning(f"Scanner [{market}]: only {len(rows)} stocks — ignoring scan")
+        return []
     log.info(f"  Scanner [{market}]: {len(rows)} stocks")
     return rows
 
 
-def _filter(rows: List[dict]) -> List[str]:
+def _filter(rows: List[dict], min_value: float) -> List[str]:
+    """Keep stocks that trade at least min_value a day and are near a high."""
     passed = []
     for r in rows:
         c, ath, h1y = r["close"], r["ath"], r["high_1y"]
-        if c <= 0:
+        if c <= 0 or c * r["avg_vol"] < min_value:
             continue
         if (ath   > 0 and c >= ath   * (1 - ATH_PCT))  or \
            (h1y   > 0 and c >= h1y   * (1 - HIGH_52W_PCT)):
@@ -110,9 +120,22 @@ def fetch_market_tickers(market: str) -> List[str]:
     log.info(f"[TV] Fetching {market.upper()} stocks...")
     rows     = _fetch_scanner(market)
     time.sleep(DELAY_BETWEEN)
-    filtered = _filter(rows)
+    filtered = _filter(rows, MIN_TRADED_VALUE[MARKET_KEY[market]])
     tickers  = _add_suffix(_dedup(filtered), market)
     log.info(f"[TV] {market.upper()}: {len(tickers)} unique tickers after filter")
+    return tickers
+
+
+def _save_or_reuse(tickers: List[str], path: str) -> List[str]:
+    """Save a good list; when the scan failed, return the last saved one."""
+    if tickers:
+        with open(path, "w") as f:
+            f.write("\n".join(tickers))
+        return tickers
+    if os.path.exists(path):
+        with open(path) as f:
+            tickers = f.read().split()
+        log.warning(f"[TV] Using saved list {os.path.basename(path)} ({len(tickers)} tickers)")
     return tickers
 
 
@@ -122,13 +145,8 @@ def fetch_all_tv_tickers() -> Tuple[List[str], List[str]]:
     asx = fetch_market_tickers("australia")
     us  = fetch_market_tickers("america")
 
-    # Save to cache/
-    with open(paths.TV_ASX_TICKERS, "w") as f:
-        f.write("\n".join(asx))
-    with open(paths.TV_US_TICKERS, "w") as f:
-        f.write("\n".join(us))
-
-    return asx, us
+    return (_save_or_reuse(asx, paths.TV_ASX_TICKERS),
+            _save_or_reuse(us,  paths.TV_US_TICKERS))
 
 
 if __name__ == "__main__":
