@@ -31,6 +31,7 @@ TICKER_FILE    = os.path.join(ROOT,      "Tickers.txt")
 SUMMARY_FILE   = os.path.join(CACHE_DIR, "last_run_summary.txt")
 SECTOR_CACHE   = os.path.join(CACHE_DIR, "sector_cache.json")
 QUOTE_TYPES    = os.path.join(CACHE_DIR, "quote_types.json")
+NIFTY500_FILE  = os.path.join(CACHE_DIR, "nifty500_tickers.txt")
 TV_ASX_TICKERS = os.path.join(CACHE_DIR, "tv_asx_tickers.txt")
 TV_US_TICKERS  = os.path.join(CACHE_DIR, "tv_us_tickers.txt")
 

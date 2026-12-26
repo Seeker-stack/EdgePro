@@ -25,6 +25,7 @@ import yfinance as yf
 import ta
 
 import paths
+from fetch_nifty500 import fetch_nifty500
 from fetch_tv_tickers import fetch_all_tv_tickers
 from tradingview_client import TradingViewClient
 from universe import load_quote_types
@@ -240,9 +241,19 @@ def main():
         log.error("No tickers loaded. Aborting.")
         return
 
+    unscanned = {"NSE", "ASX", "US"}    # markets whose ticker list failed this run
+
+    # ── Step 0: Add Nifty 500 members ─────────────────────────────────────
+    log.info("\n[0/3] Fetching Nifty 500 list from NSE...")
+    nifty = fetch_nifty500()
+    if nifty:
+        unscanned.discard("NSE")
+    new_nse = [t for t in nifty if t not in set(tickers)]
+    tickers = tickers + new_nse
+    log.info(f"  +{len(new_nse)} NSE  → {len(tickers)} total")
+
     # ── Step 0: Fetch ASX + US from TradingView market movers ─────────────
     log.info("\n[0/3] Fetching ASX + US tickers from TradingView...")
-    unscanned = {"ASX", "US"}       # markets with no scanner results this run
     try:
         asx_tickers, us_tickers = fetch_all_tv_tickers()
         log.info(f"  ASX : {len(asx_tickers)} tickers")

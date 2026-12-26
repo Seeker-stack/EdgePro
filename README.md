@@ -120,7 +120,7 @@ C:\StockData\
 │
 ├── EdgePro.bat                  ← launch UI (double-click)
 ├── FetchAndDownload.bat         ← run nightly pipeline (double-click)
-├── Tickers.txt                  ← master NSE ticker list (one per line)
+├── Tickers.txt                  ← your own extra tickers (one per line)
 ├── pyproject.toml               ← uv project config
 ├── uv.lock                      ← dependency lock
 └── .gitignore
@@ -152,7 +152,8 @@ Tkinter desktop UI. 8 tabs, all auto-populated on startup from data in `data/`.
 Batch downloader. Run every evening. Four sequential steps:
 
 ```
-Step 0: fetch_tv_tickers.py  →  ASX + US ATH/52W movers from TradingView Scanner
+Step 0: fetch_nifty500.py    →  current Nifty 500 members from NSE
+        fetch_tv_tickers.py  →  ASX + US ATH/52W movers from TradingView Scanner
 Step 1: yfinance download     →  full daily OHLCV history per ticker + indicator calc
 Step 2: benchmark download    →  15 global indices
 Step 3: tradingview_client    →  RSI, MACD, ATR, Bollinger, MAs for top symbols
@@ -164,6 +165,11 @@ Step 3: tradingview_client    →  RSI, MACD, ATR, Bollinger, MAs for top symbol
 - `SKIP_IF_FRESH = 20` → skip re-download if CSV < 20 hours old
 
 Saves CSVs to `data/nse/`, `data/asx/`, `data/us/`. Keeps the last 400 bars per stock; the `ATH` column comes from full history. Removes CSVs for stocks that fail the filter or leave the universe, but keeps the last CSV when a download or market scan fails. Writes `cache/last_run_summary.txt`.
+
+---
+
+### `src/fetch_nifty500.py` — Nifty 500 List
+Downloads the current index members from NSE on every nightly run and saves them to `cache/nifty500_tickers.txt`. Uses that saved copy if NSE is unavailable. `Tickers.txt` is for any extra tickers you want to follow.
 
 ---
 
