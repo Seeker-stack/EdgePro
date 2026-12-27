@@ -17,6 +17,7 @@ It has two parts:
 - [Folder Structure](#folder-structure)
 - [App Tabs](#app-tabs)
 - [How Scores Are Calculated](#how-scores-are-calculated)
+- [Trade Plan (Paper Trading)](#trade-plan-paper-trading)
 - [Configuration](#configuration)
 - [Troubleshooting](#troubleshooting)
 - [Known Limitations](#known-limitations)
@@ -163,6 +164,10 @@ How the code fits together:
 | `universe.py` | Decides which stocks are fit to rank and screen |
 | `rs_rankings_module.py` | Relative strength scores, momentum and sector rankings |
 | `volume_module.py` | Volume Conviction Score, breakouts, OBV and money flow |
+| `trade_plan.py`, `trade_plan_tab.py` | Monthly plan and paper account, and the tab that shows them |
+| `rotation.py` | The monthly RS rules and their backtest |
+| `history.py` | Prices since 2013 for every stock scanned |
+| `strategy.py`, `backtest.py` | RS and ATR calculations, plus the earlier breakout rules, which did not beat random picks |
 | `theme.py` | Colours, fonts and the header with market clocks |
 | `paths.py` | Every file and folder location |
 | `fetch_ath_tickers.py` | Old ticker scraper, no longer used |
@@ -193,6 +198,8 @@ C:\StockData\
 |
 |-- src\                      All Python code (see Project Structure)
 |
+|-- tests\                    Automated tests
+|
 |-- launchers\
 |   `-- ...                   Other copies of the launchers
 |
@@ -204,7 +211,9 @@ C:\StockData\
 |   |-- nse\                  One CSV per stock, e.g. MCX.NS.csv
 |   |-- asx\                  e.g. ANZ.AX.csv
 |   |-- us\                   e.g. AAPL.csv
-|   `-- benchmarks\           e.g. NSEI.csv, GSPC.csv, AXJO.csv
+|   |-- benchmarks\           e.g. NSEI.csv, GSPC.csv, AXJO.csv
+|   |-- history\              Long price history for the trade plan and backtests
+|   `-- paper\                Paper trading accounts
 |
 |-- screeners\                TradingView_NSE.csv, _ASX.csv and _US.csv
 |
@@ -236,6 +245,7 @@ C:\StockData\
 | TV Screener | Indicators on demand for symbols you type in. Uses Yahoo data |
 | RS Rankings | Relative strength over 1, 3, 6 and 12 months, momentum, money flow and sector rankings |
 | Price-Vol | Volume Conviction Score with price, OBV and money flow charts |
+| Trade Plan | Monthly buy, sell and keep list for NSE and ASX, with a paper trading account |
 
 The app works from saved files. It only goes online for the TV Screener tab and to look up missing sectors in the background.
 
@@ -259,6 +269,24 @@ The app works from saved files. It only goes online for the TV Screener tab and 
 | Rising 20-day money flow | 10 |
 
 **Benchmarks.** NSE stocks are compared with the Nifty 50 (major banks with Bank Nifty), ASX stocks with the ASX 200, and US stocks with the S&P 500.
+
+---
+
+## Trade Plan (Paper Trading)
+
+The Trade Plan tab follows one strategy with paper money. It never places real orders.
+
+1. At the last close of each month, rank every liquid stock in the Nifty 500 or ASX 300 by RS.
+2. Sell holdings whose rank has fallen below 60.
+3. Fill up to 15 slots with the highest-ranked stocks, but only while the index is above its 200-day average.
+4. Size each position by ATR: a stock that moves twice as much gets half the money, up to 10% of the account.
+5. Trade at the next open.
+
+Between month-ends the tab shows a preview. Paper accounts are in `data\paper\`; back up this folder to keep your record.
+
+Backtests: `uv run src\rotation.py` compares the strategy with random picks, an index fund and holding every stock. Run `uv run src\history.py` first. The results look better than real life, because the history contains only companies that are still large today. Falls of 30-40% are normal for this strategy, and it has no stop-loss.
+
+Tests: `uv run python -m unittest discover tests`
 
 ---
 
@@ -303,7 +331,7 @@ Settings are at the top of each file.
 - **Est R:R in the Screener is always 2:1**, because the target and stop come from the same volatility figure.
 - **Risk Sizer shows ₹ for every market.** Enter capital and prices in the same currency.
 - **Yahoo Finance and the TradingView scanner are unofficial data sources.** They can change or stop working without notice.
-- **The strategies have not been backtested.** Treat signals as ideas to research, not as financial advice.
+- **Only the Trade Plan strategy has been backtested, and only on today's large companies.** Treat signals as ideas to research, not as financial advice.
 
 ---
 

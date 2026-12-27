@@ -9,7 +9,7 @@ import pandas as pd
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from backtest import run                                                    # noqa: E402
 from history import clean                                                    # noqa: E402
-from rotation import prepare, simulate                                       # noqa: E402
+from rotation import Account, RotationRules, prepare, simulate               # noqa: E402
 from strategy import Rules, atr, build_signals, position_size, rs_rank      # noqa: E402
 
 
@@ -120,6 +120,26 @@ class Rotation(unittest.TestCase):
         part = prepare({k: v.iloc[:cut] for k, v in self.panel.items()}, self.index.iloc[:cut], 0)
         for k in ("rs", "weight", "ok", "market_ok"):
             np.testing.assert_array_equal(part[k], self.d[k][:cut])
+
+    def test_trailing_stop_fill(self):
+        idx = pd.bdate_range("2024-01-01", periods=4)
+        f = lambda v: np.array(v, float)[:, None]
+        d = {"dates": idx, "names": pd.Index(["X"]), "open": f([100, 100, 105, 103]),
+             "low": f([99, 99, 104, 90]), "close": f([100, 100, 110, 95]), "atr": f([2] * 4),
+             "rs": f([90] * 4), "ok": f([1] * 4).astype(bool), "weight": f([0.1] * 4),
+             "market_ok": np.ones(4, bool), "month_end": np.array([True, False, False, False])}
+        account = Account(100_000, 0, RotationRules(stop_atr=4))
+        for i in (1, 2, 3):
+            account.day(d, i)
+        # stop starts at 92, rises to 110 - 8 = 102, and day 3 trades through it
+        self.assertEqual([(t["sell"], t["reason"], t["qty"]) for t in account.trades], [(102, "stop", 100)])
+
+    def test_index_exit_sells_everything(self):
+        self.d["market_ok"] = np.ones(len(self.d["dates"]), bool)
+        cut = self.d["dates"].searchsorted("2022-01-15")
+        self.d["market_ok"][cut:] = False
+        _, t, _ = simulate(*self.args, RotationRules(index_exit=True))
+        self.assertLess(t.exit.max(), pd.Timestamp("2022-02-10"))
 
     def test_buys_strongest_at_month_end(self):
         _, t, _ = simulate(*self.args)

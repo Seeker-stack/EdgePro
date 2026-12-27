@@ -35,6 +35,7 @@ import theme
 from tradingview_client import TradingViewClient
 from universe import load_quote_types, split_universe
 from rs_rankings_module import RsRankingsTab
+from trade_plan_tab import TradePlanTab
 from volume_module import VolumeAnalyser, ath_of, batch_vcs
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
@@ -247,6 +248,8 @@ class EdgePro:
         self._tab_tradingview()
         self._tab_rs_rankings()
         self._tab_pricevol()
+        self._plan_tab = TradePlanTab()
+        self._plan_tab.build(self._nb)
 
     # ── Dashboard ─────────────────────────────────────────────────────────────
 
@@ -991,6 +994,7 @@ class EdgePro:
         self._pop_rslb()
         self._upd_health()
         self._refresh_nightly()
+        self._plan_tab.refresh()
         if stocks:
             self._dash(next(iter(stocks)))
             def _auto():

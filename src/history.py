@@ -44,11 +44,12 @@ def _download(tickers: list[str]) -> dict:
     return {f: raw[f.capitalize()].dropna(axis=1, how="all") for f in FIELDS}
 
 
-def update_history(market: str) -> int:
-    """Download and save one market. Returns the number of stocks saved."""
+def update_history(market: str, extra: list[str] = ()) -> int:
+    """Download and save one market plus `extra` tickers. Returns stocks saved."""
     tickers = market_tickers(market)
     if not tickers:
         raise RuntimeError(f"No ticker list for {market}")
+    tickers = list(dict.fromkeys([*tickers, *extra]))
     fund = INDEX_FUND[market]
     parts = []
     for n in range(0, len(tickers), BATCH):

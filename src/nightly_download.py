@@ -28,6 +28,7 @@ import paths
 from fetch_nifty500 import fetch_nifty500
 from fetch_tv_tickers import fetch_all_tv_tickers
 from tradingview_client import TradingViewClient
+from trade_plan import update_all as update_trade_plans
 from universe import load_quote_types
 from volume_module import ath_of
 
@@ -448,6 +449,9 @@ def main(scheduled: bool = False):
         os.remove(paths.RUN_PROGRESS)
 
     update_quote_types(passed)
+
+    log.info("Updating the trade plan (long history for NSE and ASX)...")
+    update_trade_plans()
 
     if bench_fail:
         log.warning(f"Benchmarks failed: {bench_fail}")
