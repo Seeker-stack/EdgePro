@@ -17,7 +17,7 @@ Folder layout after setup_folders.py:
 Schedule via Windows Task Scheduler after market close.
 """
 
-import json, os, sys, time, logging, traceback
+import ctypes, json, os, sys, time, logging, traceback
 from datetime import datetime, date
 
 import pandas as pd
@@ -175,6 +175,43 @@ def is_fresh_csv(sym: str) -> tuple[bool, pd.DataFrame | None]:
         return False, None
 
 
+def load_progress() -> dict[str, str]:
+    """Stocks an interrupted run already checked and rejected: {ticker: reason}."""
+    done = {}
+    if os.path.exists(paths.RUN_PROGRESS):
+        with open(paths.RUN_PROGRESS, encoding="utf-8") as f:
+            for line in f:
+                parts = line.rstrip("\n").split("\t")
+                if len(parts) == 3 and time.time() - float(parts[0]) < SKIP_IF_FRESH * 3600:
+                    done[parts[1]] = parts[2]
+    return done
+
+
+def note_progress(sym: str, reason: str) -> None:
+    with open(paths.RUN_PROGRESS, "a", encoding="utf-8") as f:
+        f.write(f"{time.time():.0f}\t{sym}\t{reason}\n")
+
+
+def recently_completed() -> bool:
+    """True if a run finished in the last SKIP_IF_FRESH hours without mass failures."""
+    try:
+        if time.time() - os.path.getmtime(paths.SUMMARY_FILE) > SKIP_IF_FRESH * 3600:
+            return False
+        with open(paths.SUMMARY_FILE) as f:
+            info = dict(line.strip().split("=", 1) for line in f if "=" in line)
+        return (int(info["failed"]) <= 0.2 * int(info["universe"])
+                and int(info["benchmarks_ok"]) >= 0.8 * len(BENCHMARKS))
+    except (OSError, KeyError, ValueError):
+        return False
+
+
+def keep_awake() -> None:
+    """Stop Windows idling to sleep until this process ends (closing the lid still sleeps)."""
+    if os.name == "nt":
+        ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+        ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+
+
 def save_csv(df: pd.DataFrame, path: str) -> None:
     df_save = df.copy()
     df_save["Date"] = df_save["Date"].dt.strftime("%Y-%m-%d")
@@ -231,7 +268,10 @@ def update_quote_types(tickers: list[str]) -> None:
 
 # ── Main ──────────────────────────────────────────────────────────────────────
 
-def main():
+def main(scheduled: bool = False):
+    if scheduled and recently_completed():
+        return      # an earlier attempt today already finished
+
     start_time = datetime.now()
     log.info("=" * 60)
     log.info("Edge Pro — Nightly Download (production layout)")
@@ -279,6 +319,10 @@ def main():
     passed, failed, filtered = [], [], []
 
     # ── Step 1: Download & filter stock universe ───────────────────────────
+    progress = load_progress()
+    if progress:
+        log.info(f"Resuming: {len(progress)} stocks already checked")
+
     log.info(f"\n[1/3] Downloading {len(tickers)} tickers...")
     for i, sym in enumerate(tickers, 1):
         log.info(f"  [{i:03d}/{len(tickers)}] {sym}")
@@ -295,6 +339,11 @@ def main():
                 filtered.append((sym, reason))
             continue
 
+        if sym in progress:
+            log.info(f"         → ALREADY CHECKED: {progress[sym]}")
+            filtered.append((sym, progress[sym]))
+            continue
+
         df = download_ticker(sym)
 
         if df is None:
@@ -307,6 +356,7 @@ def main():
         if not ok:
             log.info(f"         → FILTERED: {reason}")
             filtered.append((sym, reason))
+            note_progress(sym, reason)
             time.sleep(DELAY_SECONDS)
             continue
 
@@ -394,6 +444,9 @@ def main():
         f.write(f"duration_sec={elapsed}\n")
         f.write("passed_tickers=" + ",".join(passed) + "\n")
 
+    if os.path.exists(paths.RUN_PROGRESS):
+        os.remove(paths.RUN_PROGRESS)
+
     update_quote_types(passed)
 
     if bench_fail:
@@ -402,4 +455,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    keep_awake()
+    main(scheduled="--scheduled" in sys.argv)

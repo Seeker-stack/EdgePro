@@ -72,9 +72,10 @@ It has two parts:
 6. **Schedule the download** (optional). Run this once in PowerShell:
 
    ```powershell
-   $action   = New-ScheduledTaskAction -Execute 'C:\StockData\.venv\Scripts\pythonw.exe' -Argument 'src\nightly_download.py' -WorkingDirectory 'C:\StockData'
+   $action   = New-ScheduledTaskAction -Execute 'C:\StockData\.venv\Scripts\pythonw.exe' -Argument 'src\nightly_download.py --scheduled' -WorkingDirectory 'C:\StockData'
    $trigger  = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Tuesday,Wednesday,Thursday,Friday,Saturday -At '08:30'
-   $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RunOnlyIfNetworkAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)
+   $trigger.Repetition = (New-ScheduledTaskTrigger -Once -At '08:30' -RepetitionInterval (New-TimeSpan -Minutes 30) -RepetitionDuration (New-TimeSpan -Hours 4)).Repetition
+   $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RunOnlyIfNetworkAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)
    Register-ScheduledTask -TaskName 'Edge Pro Download' -Action $action -Trigger $trigger -Settings $settings
    ```
 
@@ -128,7 +129,7 @@ Selection is automatic. There is no list to maintain.
 
 - If NSE or TradingView is unavailable, the last saved list is used.
 - If one stock's download fails, its last CSV is kept, but the app hides it once it is more than 7 days behind its market.
-- If a run is interrupted, start it again. Files saved in the last 6 hours are reused, and old files are only deleted at the end of a complete run.
+- If a run is interrupted, for example by closing the laptop lid, the scheduled task tries again every 30 minutes until 12:30. It resumes where it stopped if that was within the last 6 hours. Old files are only deleted at the end of a complete run.
 
 **Extra tickers:** add one per line to `Tickers.txt`, using Yahoo symbols such as `RELIANCE.NS`, `BHP.AX` or `AAPL`. They must still pass the same filters.
 
@@ -213,6 +214,7 @@ C:\StockData\
 |   |-- tv_asx_tickers.txt    Last ASX selection
 |   |-- tv_us_tickers.txt     Last US selection
 |   |-- quote_types.json      Security types, used to hide ETFs and funds
+|   |-- run_progress.txt      Only while a download is unfinished
 |   `-- sector_cache.json     Sector for each stock
 |
 |-- logs\                     nightly_YYYYMMDD.log, one per day
@@ -286,7 +288,7 @@ Settings are at the top of each file.
 |---------|------------|
 | The app shows no stocks | Run `FetchAndDownload.bat` and wait for `Nightly download complete` |
 | Prices look old | Check the date in the header, then the newest file in `logs\` |
-| The download stopped partway | Run it again. Recently saved files are reused |
+| The download stopped partway | Closing the lid or shutting down stops it. The task retries every 30 minutes until 12:30, or run it again yourself |
 | A stock is missing | It may not be near its high. Otherwise look under Risk Sizer > Data health for hidden stocks |
 | `possibly delisted` in the log | Yahoo has no data for that symbol. The rest of the run is not affected |
 | The scheduled task didn't run | Check that the PC was on and you were signed in, then look at **Edge Pro Download** in Task Scheduler |
