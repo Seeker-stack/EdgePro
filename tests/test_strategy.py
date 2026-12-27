@@ -1,0 +1,102 @@
+"""Run:  uv run python -m unittest discover tests"""
+import os
+import sys
+import unittest
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
+from backtest import run                                                    # noqa: E402
+from strategy import Rules, atr, build_signals, position_size, rs_rank      # noqa: E402
+
+
+def random_market(days=700, stocks=40, seed=1):
+    rng = np.random.default_rng(seed)
+    idx = pd.bdate_range("2020-01-01", periods=days)
+    cols = [f"S{i}" for i in range(stocks)]
+    drift = np.linspace(-0.0005, 0.002, stocks)
+    close = pd.DataFrame(50 * np.exp(np.cumsum(rng.normal(drift, 0.015, (days, stocks)), 0)), idx, cols)
+    open_ = close.shift(1).fillna(50) * (1 + rng.normal(0, 0.003, close.shape))
+    high = np.maximum(open_, close) * (1 + rng.uniform(0, 0.01, close.shape))
+    low = np.minimum(open_, close) * (1 - rng.uniform(0, 0.01, close.shape))
+    vol = pd.DataFrame(rng.lognormal(13, 0.6, close.shape), idx, cols)
+    return {"open": open_, "high": high, "low": low, "close": close, "volume": vol}, close.mean(axis=1)
+
+
+def one_trade(o, h, l, c, rs=None, a=2.0, **kw):
+    """One stock with a buy signal on day 0."""
+    idx = pd.bdate_range("2024-01-01", periods=len(c))
+    f = lambda v: pd.DataFrame({"X": np.array(v, float)}, idx)
+    entry = f([1] + [0] * (len(c) - 1)).astype(bool)
+    sig = {"atr": f([a] * len(c)), "rs": f(rs or [90] * len(c)), "entry": entry}
+    return run({"open": f(o), "high": f(h), "low": f(l), "close": f(c)}, sig,
+               kw.pop("cost", 0), "2024-01-01", "2024-12-31", Rules(**kw))
+
+
+class Strategy(unittest.TestCase):
+    def test_atr_counts_gaps(self):
+        c = pd.Series([10.0] * 20 + [20.0])
+        a = atr(c + 0.5, c - 0.5, c)
+        self.assertAlmostEqual(a.iloc[19], 1.0)
+        self.assertAlmostEqual(a.iloc[20], (13 * 1.0 + 10.5) / 14)
+
+    def test_position_size(self):
+        self.assertEqual(position_size(1_000_000, 500, 12), 166)        # 5000 / 30
+        self.assertEqual(position_size(1_000_000, 500, 0.1), 500)       # 25% cap
+        self.assertEqual(position_size(1_000_000, 500, float("nan")), 0)
+
+    def test_rs_rank_order(self):
+        panel, _ = random_market()
+        last = rs_rank(panel["close"]).iloc[-1]
+        self.assertEqual(last.max(), 100)
+        self.assertGreater(last[-10:].mean(), last[:10].mean())
+
+    def test_no_lookahead(self):
+        panel, index = random_market()
+        full = build_signals(panel, index, 0)
+        self.assertGreater(full["entry"].to_numpy().sum(), 5)
+        for cut in (400, 550, 650):
+            part = build_signals({k: v.iloc[:cut] for k, v in panel.items()}, index.iloc[:cut], 0)
+            for k in ("entry", "rs", "atr"):
+                pd.testing.assert_frame_equal(part[k], full[k].iloc[:cut], check_freq=False)
+
+    def test_money_adds_up(self):
+        panel, index = random_market()
+        curve, t = run(panel, build_signals(panel, index, 0), 0.002, "2020-01-01", "2023-01-01")
+        self.assertGreater(len(t), 5)
+        self.assertAlmostEqual(curve.iloc[-1], 1_000_000 + t.pnl.sum(), places=2)
+
+
+class Fills(unittest.TestCase):
+    # entry at day 1 open = 100, ATR 2, so the first stop is 95
+    def test_buys_next_open_and_stops_at_stop(self):
+        _, t = one_trade([99, 100, 100], [99, 101, 101], [99, 99, 94], [99, 100, 96])
+        self.assertEqual((t.buy[0], t.sell[0], t.reason[0], t.qty[0]), (100, 95, "stop", 1000))
+        self.assertAlmostEqual(t.r[0], -1)
+
+    def test_gap_below_stop_fills_at_open(self):
+        _, t = one_trade([99, 100, 90], [99, 101, 91], [99, 99, 88], [99, 100, 89])
+        self.assertEqual(t.sell[0], 90)
+        self.assertAlmostEqual(t.r[0], -2)
+
+    def test_trailing_stop(self):
+        # close of 110 lifts the stop to 104, which day 3 hits
+        _, t = one_trade([99, 100, 105, 108], [99, 101, 111, 109], [99, 99, 104, 103], [99, 100, 110, 104])
+        self.assertEqual(t.sell[0], 104)
+
+    def test_weak_rs_sells_next_open(self):
+        _, t = one_trade([99, 100, 101, 102], [103] * 4, [99] * 4, [99, 100, 101, 102], rs=[90, 90, 40, 40])
+        self.assertEqual((t.sell[0], t.reason[0]), (102, "weak RS"))
+
+    def test_skips_large_gap_up(self):
+        _, t = one_trade([99, 103, 103], [104] * 3, [99] * 3, [99, 103, 103])
+        self.assertTrue(t.empty)
+
+    def test_costs(self):
+        curve, t = one_trade([99, 100, 100], [101] * 3, [99] * 3, [99, 100, 100], cost=0.001)
+        self.assertAlmostEqual(t.pnl[0], -200)
+
+
+if __name__ == "__main__":
+    unittest.main()
