@@ -9,6 +9,7 @@ import pandas as pd
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from backtest import run                                                    # noqa: E402
 from history import clean                                                    # noqa: E402
+from rotation import prepare, simulate                                       # noqa: E402
 from strategy import Rules, atr, build_signals, position_size, rs_rank      # noqa: E402
 
 
@@ -90,6 +91,43 @@ class Cleaning(unittest.TestCase):
         p, _ = clean(self.panel([100.0] * 15 + [25.0] * 15), pd.Series(100.0, self.idx))
         self.assertEqual(p["close"]["X"].first_valid_index(), self.idx[15])
         self.assertEqual(p["close"]["X"].notna().sum(), 15)
+
+
+class Rotation(unittest.TestCase):
+    def setUp(self):
+        panel, index = random_market(stocks=60)
+        self.panel, self.index = panel, index
+        self.d = prepare(panel, index, 0)
+        self.args = (self.d, 0.002, "2021-03-01", "2022-08-01")
+
+    def test_money_and_slots(self):
+        curve, t, _ = simulate(*self.args)
+        self.assertGreater(len(t), 15)
+        self.assertAlmostEqual(curve.iloc[-1], 1_000_000 + t.pnl.sum(), places=2)
+        for day in curve.index:
+            self.assertLessEqual(((t.entry <= day) & (t.exit > day)).sum(), 15)
+
+    def test_random_copy_has_same_timing(self):
+        _, a, plan = simulate(*self.args)
+        _, b, _ = simulate(*self.args, copy=plan, rng=np.random.default_rng(1))
+        key = ["entry", "exit"]
+        pd.testing.assert_frame_equal(a[key].sort_values(key, ignore_index=True),
+                                      b[key].sort_values(key, ignore_index=True))
+        self.assertNotEqual(sorted(a.ticker), sorted(b.ticker))
+
+    def test_no_lookahead(self):
+        cut = 600
+        part = prepare({k: v.iloc[:cut] for k, v in self.panel.items()}, self.index.iloc[:cut], 0)
+        for k in ("rs", "weight", "ok", "market_ok"):
+            np.testing.assert_array_equal(part[k], self.d[k][:cut])
+
+    def test_buys_strongest_at_month_end(self):
+        _, t, _ = simulate(*self.args)
+        first = t[t.entry == t.entry.min()]
+        s = self.d["dates"].get_loc(first.entry.iloc[0]) - 1
+        self.assertTrue(self.d["month_end"][s])
+        top = set(self.d["names"][np.argsort(-self.d["rs"][s])[:15]])
+        self.assertEqual(set(first.ticker), top)
 
 
 class Fills(unittest.TestCase):
