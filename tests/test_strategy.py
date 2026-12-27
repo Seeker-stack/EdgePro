@@ -113,6 +113,10 @@ class Fills(unittest.TestCase):
         _, t = one_trade([99, 100, 101, 102], [103] * 4, [99] * 4, [99, 100, 101, 102], rs=[90, 90, 40, 40])
         self.assertEqual((t.sell[0], t.reason[0]), (102, "weak RS"))
 
+    def test_time_exit(self):
+        _, t = one_trade([99, 100, 101, 102], [103] * 4, [99] * 4, [99, 100, 101, 102], max_days=2)
+        self.assertEqual((t.sell[0], t.reason[0], t.days[0]), (102, "time", 2))
+
     def test_skips_large_gap_up(self):
         _, t = one_trade([99, 103, 103], [104] * 3, [99] * 3, [99, 103, 103])
         self.assertTrue(t.empty)

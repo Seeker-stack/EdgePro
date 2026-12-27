@@ -48,6 +48,8 @@ def run(panel: dict, sig: dict, cost: float, start: str, end: str,
                     sell(j, p["last"], i, "no data")
             elif rs[i - 1, j] < rules.rs_exit:
                 sell(j, o[i, j], i, "weak RS")
+            elif rules.max_days and i - p["i"] >= rules.max_days:
+                sell(j, o[i, j], i, "time")
 
         # 2. Entries from yesterday's signals, strongest first
         equity = cash + sum(p["qty"] * p["last"] for p in held.values())

@@ -34,6 +34,7 @@ class Rules:
     max_gap: float = 0.03       # skip if the next open is this far above the signal
     # Portfolio
     risk_pct: float = 0.005     # share of the account risked per trade
+    max_days: int = 0           # sell after this many trading days (0 = no limit)
     max_positions: int = 8
     max_weight: float = 0.25    # largest position as a share of the account
 
