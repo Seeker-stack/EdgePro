@@ -11,6 +11,7 @@ import logging
 import os
 import time
 
+import numpy as np
 import pandas as pd
 import yfinance as yf
 
@@ -69,9 +70,35 @@ def update_history(market: str) -> int:
     return len(names)
 
 
+def _drop_spikes(close: pd.DataFrame, factor: float) -> pd.DataFrame:
+    """Blank isolated prices that are `factor` times away from their neighbours."""
+    ratio = close / close.rolling(7, center=True, min_periods=3).median()
+    return close.where((close > 0) & (ratio < factor) & (ratio > 1 / factor))
+
+
+def clean(panel: dict, index_close: pd.Series) -> tuple[dict, pd.Series]:
+    """Remove Yahoo data errors that would create fake trades."""
+    close = _drop_spikes(panel["close"], 5)
+    # A one-day fall of over 60% is nearly always a missed split or demerger.
+    # Earlier prices are on a different scale, so start the stock's history there.
+    broken = close.ffill(limit=5).pct_change(fill_method=None) < -0.6
+    close = close.where(~broken[::-1].cummax()[::-1].shift(-1, fill_value=False))
+
+    ok = close.notna()
+    for f in ("open", "high", "low"):
+        ok &= panel[f] > 0
+    out = {f: panel[f].where(ok) for f in FIELDS}
+    top = np.maximum(out["open"], out["close"])
+    bottom = np.minimum(out["open"], out["close"])
+    out["high"], out["low"] = np.maximum(out["high"], top), np.minimum(out["low"], bottom)
+
+    index_close = _drop_spikes(index_close.to_frame(), 2).iloc[:, 0].ffill()
+    return out, index_close
+
+
 def load_history(market: str) -> tuple[dict, pd.Series]:
     data = pd.read_pickle(history_file(market))
-    return data["panel"], data["index"]
+    return clean(data["panel"], data["index"])
 
 
 if __name__ == "__main__":

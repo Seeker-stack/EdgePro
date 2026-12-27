@@ -8,6 +8,7 @@ import pandas as pd
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from backtest import run                                                    # noqa: E402
+from history import clean                                                    # noqa: E402
 from strategy import Rules, atr, build_signals, position_size, rs_rank      # noqa: E402
 
 
@@ -66,6 +67,29 @@ class Strategy(unittest.TestCase):
         curve, t = run(panel, build_signals(panel, index, 0), 0.002, "2020-01-01", "2023-01-01")
         self.assertGreater(len(t), 5)
         self.assertAlmostEqual(curve.iloc[-1], 1_000_000 + t.pnl.sum(), places=2)
+
+
+class Cleaning(unittest.TestCase):
+    def setUp(self):
+        self.idx = pd.bdate_range("2024-01-01", periods=30)
+
+    def panel(self, close):
+        c = pd.DataFrame({"X": close}, self.idx, dtype=float)
+        return {"open": c, "high": c, "low": c, "close": c, "volume": c * 0 + 1e6}
+
+    def test_removes_spikes_and_negatives(self):
+        v = [100.0] * 30
+        v[10], v[20] = 900, -5
+        index = pd.Series(100.0, self.idx)
+        index.iloc[12:14] = 10
+        p, ix = clean(self.panel(v), index)
+        self.assertEqual(list(np.flatnonzero(p["close"]["X"].isna())), [10, 20])
+        self.assertTrue((ix == 100).all())
+
+    def test_missed_split_starts_history_afresh(self):
+        p, _ = clean(self.panel([100.0] * 15 + [25.0] * 15), pd.Series(100.0, self.idx))
+        self.assertEqual(p["close"]["X"].first_valid_index(), self.idx[15])
+        self.assertEqual(p["close"]["X"].notna().sum(), 15)
 
 
 class Fills(unittest.TestCase):

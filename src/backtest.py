@@ -106,9 +106,11 @@ def trade_stats(t: pd.DataFrame) -> dict:
             "PF": won / lost if lost else np.inf, "Days": t.days.mean()}
 
 
-def equal_weight(close: pd.DataFrame, start: str, end: str) -> pd.Series:
-    """Holding every stock in the same list: shows how much is stock-list bias."""
-    r = close.ffill(limit=5).pct_change(fill_method=None).loc[start:end]
+def equal_weight(panel: dict, min_value: float, start: str, end: str) -> pd.Series:
+    """Holding every liquid stock in the same list: shows how much is stock-list bias."""
+    close = panel["close"].ffill(limit=5)
+    liquid = (close * panel["volume"]).rolling(20).median().shift(1) >= min_value
+    r = close.pct_change(fill_method=None).where(liquid).loc[start:end]
     return (1 + r.mean(axis=1).fillna(0)).cumprod()
 
 
@@ -129,7 +131,7 @@ def main():
                      {"Market": market, "Period": label, "What": "Index fund",
                       **curve_stats(index_close.loc[start:end].dropna())},
                      {"Market": market, "Period": label, "What": "All stocks equally",
-                      **curve_stats(equal_weight(panel["close"], start, end))}]
+                      **curve_stats(equal_weight(panel, MIN_TRADED_VALUE[market], start, end))}]
     print(pd.DataFrame(rows).round(2).to_string(index=False, na_rep=""))
 
 
